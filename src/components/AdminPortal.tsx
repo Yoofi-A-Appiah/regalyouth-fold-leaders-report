@@ -13,6 +13,20 @@ import {
   AdminStats,
 } from '@/lib/types';
 import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  Cell,
+  LabelList,
+  PieChart,
+  Pie,
+} from 'recharts';
+import {
   LayoutDashboard,
   Calendar,
   BarChart3,
@@ -636,6 +650,55 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             </div>
 
+            {folds.length > 0 && (() => {
+              const chartData = [...folds]
+                .map(f => ({
+                  id: f.id || 'N/A',
+                  name: f.name,
+                  Present: f.recs.filter(a => a.present).length,
+                  Absent: f.recs.filter(a => !a.present).length,
+                }))
+                .sort((a, b) => b.Present - a.Present);
+              const chartH = Math.max(220, chartData.length * 52);
+              return (
+                <div className="regal-card p-5 space-y-3">
+                  <h4 className="font-serif text-sm font-bold text-[var(--deep)]">Attendance by Fold</h4>
+                  <ResponsiveContainer width="100%" height={chartH}>
+                    <BarChart
+                      layout="vertical"
+                      data={chartData}
+                      margin={{ top: 0, right: 48, left: 8, bottom: 0 }}
+                      barSize={18}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e7dfc6" />
+                      <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#78716c' }} />
+                      <YAxis
+                        type="category"
+                        dataKey="id"
+                        tick={{ fontSize: 11, fill: '#3d2f0a' }}
+                        width={56}
+                      />
+                      <Tooltip
+                        contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e7dfc6' }}
+                        formatter={(value, name) => [`${value}`, name]}
+                        labelFormatter={id => {
+                          const f = chartData.find(d => d.id === id);
+                          return f ? `${f.name} (${f.id})` : String(id);
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+                      <Bar dataKey="Present" stackId="a" fill="#10b981" radius={[0, 0, 0, 0]}>
+                        <LabelList dataKey="Present" position="insideRight" style={{ fontSize: 10, fill: '#fff', fontWeight: 600 }} />
+                      </Bar>
+                      <Bar dataKey="Absent" stackId="a" fill="#d6d3d1" radius={[0, 4, 4, 0]}>
+                        <LabelList dataKey="Absent" position="insideRight" style={{ fontSize: 10, fill: '#78716c', fontWeight: 600 }} />
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              );
+            })()}
+
             {folds.map(f => {
               const present = f.recs.filter(a => a.present).length;
               return (
@@ -1015,88 +1078,128 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             const total          = memberStats.length;
             const pct = (n: number) => total > 0 ? Math.round((n / total) * 100) : 0;
 
-            const coverageTiles = [
-              { label: 'Never contacted', count: neverCount, pct: pct(neverCount), bar: 'bg-red-400', track: 'bg-red-100', text: 'text-red-700' },
-              { label: 'Occasional (1–2 periods)', count: occasionalCount, pct: pct(occasionalCount), bar: 'bg-amber-400', track: 'bg-amber-100', text: 'text-amber-700' },
-              { label: 'Regularly followed up (3+)', count: regularCount, pct: pct(regularCount), bar: 'bg-emerald-500', track: 'bg-emerald-100', text: 'text-emerald-700' },
-            ];
+            const coveragePieData = [
+              { name: 'Never contacted', value: neverCount,      fill: '#f87171' },
+              { name: 'Occasional (1–2)', value: occasionalCount, fill: '#fbbf24' },
+              { name: 'Regular (3+)',     value: regularCount,    fill: '#10b981' },
+            ].filter(d => d.value > 0);
 
-            const attendanceCards = [
-              { bg: 'bg-red-50',     border: 'border-red-200',     label: 'text-red-700',     rate: 'text-red-600'     },
-              { bg: 'bg-amber-50',   border: 'border-amber-200',   label: 'text-amber-800',   rate: 'text-amber-700'   },
-              { bg: 'bg-emerald-50', border: 'border-emerald-200', label: 'text-emerald-800', rate: 'text-emerald-700' },
-            ];
+            const rateBarData = bucketStats.map((b, i) => ({
+              name: ['Never', 'Occasional\n(1–2)', 'Regular\n(3+)'][i],
+              fullLabel: b.label,
+              rate: b.rate ?? 0,
+              members: b.memberCount,
+              fill: ['#f87171', '#fbbf24', '#10b981'][i],
+            }));
+
+            const RADIAN = Math.PI / 180;
+            const renderPieLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, value, name }: any) => {
+              if (value === 0) return null;
+              const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
+              const x = cx + radius * Math.cos(-midAngle * RADIAN);
+              const y = cy + radius * Math.sin(-midAngle * RADIAN);
+              return (
+                <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central" fontSize={13} fontWeight={700}>
+                  {value}
+                </text>
+              );
+            };
 
             return (
             <>
-              {/* Coverage summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {coverageTiles.map(t => (
-                  <div key={t.label} className="regal-card p-5 space-y-3">
-                    <div className={`text-xs font-semibold ${t.text}`}>{t.label}</div>
-                    <div className="flex items-end gap-2">
-                      <span className="font-serif text-4xl font-bold text-[var(--deep)]">{t.count}</span>
-                      <span className="text-sm text-[var(--muted)] pb-1">/ {total} youth</span>
-                    </div>
-                    <div className={`h-2 rounded-full overflow-hidden ${t.track}`}>
-                      <div className={`h-full rounded-full transition-all duration-500 ${t.bar}`} style={{ width: `${t.pct}%` }} />
-                    </div>
-                    <div className="text-xs text-[var(--muted)]">{t.pct}% of all tracked youth</div>
-                  </div>
-                ))}
-              </div>
+              {/* ── Two charts side by side ── */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-              {/* Attendance comparison — gated on enough data */}
-              {withAttendance.length < 3 ? (
-                <div className="regal-card p-6 text-center border border-dashed border-[var(--border)]">
-                  <p className="text-sm text-[var(--muted)]">
-                    Mark attendance at a few more events to see whether follow-up actually improves turnout.
-                  </p>
-                </div>
-              ) : (
-                <div className="regal-card p-6 space-y-5">
+                {/* Coverage donut */}
+                <div className="regal-card p-5 space-y-3">
                   <div>
-                    <h4 className="font-serif text-base font-bold text-[var(--deep)]">Does follow-up improve attendance?</h4>
+                    <h4 className="font-serif text-sm font-bold text-[var(--deep)]">Follow-Up Coverage</h4>
+                    <p className="text-xs text-[var(--muted)]">How many of your {total} youth are being reached?</p>
+                  </div>
+                  <ResponsiveContainer width="100%" height={220}>
+                    <PieChart>
+                      <Pie
+                        data={coveragePieData}
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={55}
+                        outerRadius={90}
+                        dataKey="value"
+                        labelLine={false}
+                        label={renderPieLabel}
+                      >
+                        {coveragePieData.map((entry, i) => (
+                          <Cell key={i} fill={entry.fill} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e7dfc6' }}
+                        formatter={(value) => [`${value} youth (${pct(Number(value))}%)`]}
+                      />
+                      <Legend
+                        iconType="circle"
+                        iconSize={8}
+                        wrapperStyle={{ fontSize: 11, paddingTop: 4 }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Attendance rate bar chart */}
+                <div className="regal-card p-5 space-y-3">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-[var(--deep)]">Does Follow-Up Improve Attendance?</h4>
                     <p className="text-xs text-[var(--muted)]">
-                      Average attendance rate per contact group — only youth with at least one event marked ({withAttendance.length} youth)
+                      {withAttendance.length < 3
+                        ? 'Mark attendance at more events to unlock this chart.'
+                        : `Avg attendance rate per contact group — ${withAttendance.length} youth with event records`}
                     </p>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    {bucketStats.map((b, i) => {
-                      const c = attendanceCards[i];
-                      return (
-                        <div key={b.label} className={`rounded-2xl border ${c.border} ${c.bg} p-5 text-center space-y-1`}>
-                          <div className={`text-xs font-semibold ${c.label}`}>{b.label}</div>
-                          {b.rate !== null ? (
-                            <>
-                              <div className={`font-serif text-5xl font-bold ${c.rate} py-2`}>{b.rate}%</div>
-                              <div className="text-xs text-[var(--muted)]">attendance rate</div>
-                              <div className="text-xs font-semibold text-[var(--deep)] pt-1">
-                                {b.memberCount} youth with attendance data
-                              </div>
-                            </>
-                          ) : (
-                            <div className="text-xs text-[var(--muted)] py-6">No data</div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {bucketStats[0].rate !== null && bucketStats[2].rate !== null && (() => {
-                    const diff = bucketStats[2].rate! - bucketStats[0].rate!;
-                    if (diff === 0) return null;
-                    return (
-                      <div className={`text-sm font-semibold text-center py-2 px-4 rounded-xl ${diff > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
-                        {diff > 0
-                          ? `Youth with regular follow-up attend ${diff} percentage point${diff === 1 ? '' : 's'} more often than those never contacted`
-                          : `Regular follow-up hasn't improved attendance yet (${Math.abs(diff)}pp lower) — check if data is complete`}
-                      </div>
-                    );
-                  })()}
+                  {withAttendance.length < 3 ? (
+                    <div className="flex items-center justify-center h-44 text-xs text-[var(--muted)]">
+                      Not enough data yet
+                    </div>
+                  ) : (
+                    <>
+                      <ResponsiveContainer width="100%" height={200}>
+                        <BarChart data={rateBarData} margin={{ top: 20, right: 8, left: 0, bottom: 0 }} barSize={52}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e7dfc6" />
+                          <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#3d2f0a' }} />
+                          <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#78716c' }} unit="%" width={36} />
+                          <Tooltip
+                            contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e7dfc6' }}
+                            formatter={(value, _name, props: any) =>
+                              [`${value}% (${props.payload.members} youth)`, props.payload.fullLabel]
+                            }
+                          />
+                          <Bar dataKey="rate" radius={[6, 6, 0, 0]}>
+                            {rateBarData.map((entry, i) => (
+                              <Cell key={i} fill={entry.fill} />
+                            ))}
+                            <LabelList
+                              dataKey="rate"
+                              position="top"
+                              formatter={(v: any) => `${v}%`}
+                              style={{ fontSize: 12, fontWeight: 700, fill: '#1c1209' }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                      {rateBarData[0].rate > 0 && rateBarData[2].rate > 0 && (() => {
+                        const diff = rateBarData[2].rate - rateBarData[0].rate;
+                        if (diff === 0) return null;
+                        return (
+                          <div className={`text-xs font-semibold text-center py-2 px-3 rounded-lg ${diff > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+                            {diff > 0
+                              ? `↑ Regularly followed-up youth attend ${diff}pp more than those never contacted`
+                              : `↓ Regular follow-up hasn't improved attendance yet (${Math.abs(diff)}pp lower)`}
+                          </div>
+                        );
+                      })()}
+                    </>
+                  )}
                 </div>
-              )}
+              </div>
 
               {/* At-risk list */}
               <div className="regal-card p-6 space-y-4">
