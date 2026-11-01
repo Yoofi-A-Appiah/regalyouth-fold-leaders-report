@@ -1003,90 +1003,131 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
           </div>
 
-          {withAttendance.length < 3 ? (
+          {/* ── Coverage tiles — always visible ── */}
+          {memberStats.length === 0 ? (
             <div className="regal-card p-8 text-center">
-              <p className="text-sm text-[var(--muted)]">
-                Not enough attendance history yet to compare follow-up regularity against attendance.
-                Mark attendance at a few more events first.
-              </p>
+              <p className="text-sm text-[var(--muted)]">No youth assigned to any fold yet.</p>
             </div>
-          ) : (
-          <>
-          {/* Headline correlation */}
-          <div className="regal-card p-6">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="badge badge-gold">Correlation</span>
-            </div>
-            {correlation === null ? (
-              <p className="text-sm text-[var(--muted)]">Not enough variation in the data yet to compute a correlation.</p>
-            ) : (
-              <p className="text-sm text-[var(--text2)]">
-                Members contacted in more reporting periods tend to attend{' '}
-                <strong className="text-[var(--deep)]">{correlation >= 0 ? 'more' : 'less'} often</strong> --
-                a <strong className="text-[var(--deep)]">{corrStrength(correlation)}</strong> correlation
-                (r = <span className="font-mono">{correlation.toFixed(2)}</span>) between periods-contacted and attendance rate.
-              </p>
-            )}
-          </div>
+          ) : (() => {
+            const neverCount     = memberStats.filter(m => m.contactedPeriods === 0).length;
+            const occasionalCount = memberStats.filter(m => m.contactedPeriods >= 1 && m.contactedPeriods <= 2).length;
+            const regularCount   = memberStats.filter(m => m.contactedPeriods >= 3).length;
+            const total          = memberStats.length;
+            const pct = (n: number) => total > 0 ? Math.round((n / total) * 100) : 0;
 
-          {/* Bucketed comparison */}
-          <div className="regal-card p-6 space-y-4">
-            <div>
-              <h4 className="font-serif text-base font-bold text-[var(--deep)]">Attendance rate by follow-up regularity</h4>
-              <p className="text-xs text-[var(--muted)]">Attendance rate pooled across every member in each group</p>
-            </div>
-            <div className="space-y-3">
-              {bucketStats.map(b => (
-                <div key={b.label}>
-                  <div className="flex items-center justify-between text-xs mb-1.5">
-                    <span className="font-semibold text-[var(--deep)]">{b.label}</span>
-                    <span className="text-[var(--muted)]">
-                      {b.memberCount} member{b.memberCount === 1 ? '' : 's'}
-                      {b.rate !== null && <span className="font-bold text-[var(--deep)] ml-2">{b.rate}%</span>}
-                    </span>
-                  </div>
-                  <div className="w-full h-3 bg-stone-200 rounded-full overflow-hidden">
-                    {b.rate !== null && (
-                      <div
-                        className="h-full bg-gradient-to-r from-[var(--gold)] to-[var(--success)] rounded-full transition-all duration-500"
-                        style={{ width: `${b.rate}%` }}
-                      />
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+            const coverageTiles = [
+              { label: 'Never contacted', count: neverCount, pct: pct(neverCount), bar: 'bg-red-400', track: 'bg-red-100', text: 'text-red-700' },
+              { label: 'Occasional (1–2 periods)', count: occasionalCount, pct: pct(occasionalCount), bar: 'bg-amber-400', track: 'bg-amber-100', text: 'text-amber-700' },
+              { label: 'Regularly followed up (3+)', count: regularCount, pct: pct(regularCount), bar: 'bg-emerald-500', track: 'bg-emerald-100', text: 'text-emerald-700' },
+            ];
 
-          {/* At-risk list */}
-          <div className="regal-card p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-700" />
-              <h4 className="font-serif text-base font-bold text-[var(--deep)]">Never followed up, and falling away</h4>
-            </div>
-            <p className="text-xs text-[var(--muted)] -mt-2">
-              No follow-up on record, and either never attended or attending less than half the time -- prioritize these first
-            </p>
-            {atRisk.length === 0 ? (
-              <p className="text-sm text-[var(--success)] font-medium">No one currently matches this -- great shepherding.</p>
-            ) : (
-              <div className="divide-y divide-[var(--border-light)]">
-                {atRisk.map(m => (
-                  <div key={`${m.leaderId}-${m.name}`} className="py-3 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-semibold text-sm text-[var(--deep)]">{m.name}</div>
-                      <div className="text-[11px] text-[var(--muted)] font-mono">{m.leaderId} · {m.leaderName}</div>
+            const attendanceCards = [
+              { bg: 'bg-red-50',     border: 'border-red-200',     label: 'text-red-700',     rate: 'text-red-600'     },
+              { bg: 'bg-amber-50',   border: 'border-amber-200',   label: 'text-amber-800',   rate: 'text-amber-700'   },
+              { bg: 'bg-emerald-50', border: 'border-emerald-200', label: 'text-emerald-800', rate: 'text-emerald-700' },
+            ];
+
+            return (
+            <>
+              {/* Coverage summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {coverageTiles.map(t => (
+                  <div key={t.label} className="regal-card p-5 space-y-3">
+                    <div className={`text-xs font-semibold ${t.text}`}>{t.label}</div>
+                    <div className="flex items-end gap-2">
+                      <span className="font-serif text-4xl font-bold text-[var(--deep)]">{t.count}</span>
+                      <span className="text-sm text-[var(--muted)] pb-1">/ {total} youth</span>
                     </div>
-                    <span className="badge badge-pending">
-                      {m.totalMarked === 0 ? 'Never marked' : `${Math.round((m.present / m.totalMarked) * 100)}% attendance`}
-                    </span>
+                    <div className={`h-2 rounded-full overflow-hidden ${t.track}`}>
+                      <div className={`h-full rounded-full transition-all duration-500 ${t.bar}`} style={{ width: `${t.pct}%` }} />
+                    </div>
+                    <div className="text-xs text-[var(--muted)]">{t.pct}% of all tracked youth</div>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-          </>
-          )}
+
+              {/* Attendance comparison — gated on enough data */}
+              {withAttendance.length < 3 ? (
+                <div className="regal-card p-6 text-center border border-dashed border-[var(--border)]">
+                  <p className="text-sm text-[var(--muted)]">
+                    Mark attendance at a few more events to see whether follow-up actually improves turnout.
+                  </p>
+                </div>
+              ) : (
+                <div className="regal-card p-6 space-y-5">
+                  <div>
+                    <h4 className="font-serif text-base font-bold text-[var(--deep)]">Does follow-up improve attendance?</h4>
+                    <p className="text-xs text-[var(--muted)]">
+                      Average attendance rate per contact group — only youth with at least one event marked ({withAttendance.length} youth)
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    {bucketStats.map((b, i) => {
+                      const c = attendanceCards[i];
+                      return (
+                        <div key={b.label} className={`rounded-2xl border ${c.border} ${c.bg} p-5 text-center space-y-1`}>
+                          <div className={`text-xs font-semibold ${c.label}`}>{b.label}</div>
+                          {b.rate !== null ? (
+                            <>
+                              <div className={`font-serif text-5xl font-bold ${c.rate} py-2`}>{b.rate}%</div>
+                              <div className="text-xs text-[var(--muted)]">attendance rate</div>
+                              <div className="text-xs font-semibold text-[var(--deep)] pt-1">
+                                {b.memberCount} youth with attendance data
+                              </div>
+                            </>
+                          ) : (
+                            <div className="text-xs text-[var(--muted)] py-6">No data</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {bucketStats[0].rate !== null && bucketStats[2].rate !== null && (() => {
+                    const diff = bucketStats[2].rate! - bucketStats[0].rate!;
+                    if (diff === 0) return null;
+                    return (
+                      <div className={`text-sm font-semibold text-center py-2 px-4 rounded-xl ${diff > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+                        {diff > 0
+                          ? `Youth with regular follow-up attend ${diff} percentage point${diff === 1 ? '' : 's'} more often than those never contacted`
+                          : `Regular follow-up hasn't improved attendance yet (${Math.abs(diff)}pp lower) — check if data is complete`}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* At-risk list */}
+              <div className="regal-card p-6 space-y-4">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700" />
+                  <h4 className="font-serif text-base font-bold text-[var(--deep)]">Needs urgent attention</h4>
+                </div>
+                <p className="text-xs text-[var(--muted)] -mt-2">
+                  Never followed up, and either never attended or attending less than half the time — prioritise these first
+                </p>
+                {atRisk.length === 0 ? (
+                  <p className="text-sm text-[var(--success)] font-medium">No one currently matches this — great shepherding.</p>
+                ) : (
+                  <div className="divide-y divide-[var(--border-light)]">
+                    {atRisk.map(m => (
+                      <div key={`${m.leaderId}-${m.name}`} className="py-3 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-semibold text-sm text-[var(--deep)]">{m.name}</div>
+                          <div className="text-[11px] text-[var(--muted)] font-mono">{m.leaderId} · {m.leaderName}</div>
+                        </div>
+                        <span className="badge badge-pending">
+                          {m.totalMarked === 0 ? 'No attendance data' : `${Math.round((m.present / m.totalMarked) * 100)}% attendance`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+            );
+          })()}
         </div>
         );
       })()}
