@@ -34,7 +34,25 @@ import {
   Crown,
   UserPlus,
   UserMinus,
+  Download,
 } from 'lucide-react';
+
+function exportToCSV(rows: Record<string, string | number | null | undefined>[], filename: string) {
+  if (rows.length === 0) return;
+  const headers = Object.keys(rows[0]);
+  const escape = (v: string | number | null | undefined) => {
+    const s = String(v ?? '');
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [headers.join(','), ...rows.map(r => headers.map(h => escape(r[h])).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 interface AdminPortalProps {
   stats: AdminStats | null;
@@ -124,6 +142,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Submissions Log Filter
   const [subTypeFilter, setSubTypeFilter] = useState<'all' | 'followup' | 'visitation'>('all');
   const [subLeaderFilter, setSubLeaderFilter] = useState<string>('all');
+  const [subPeriodFilter, setSubPeriodFilter] = useState<string>('all');
   const [subSearch, setSubSearch] = useState('');
   const [expandedFolds, setExpandedFolds] = useState<Set<string>>(new Set());
 
@@ -573,6 +592,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           .map(f => ({ ...f, recs: recs.filter(a => a.leaderId === f.id) }))
           .filter(f => f.recs.length > 0);
         const presentTotal = recs.filter(a => a.present).length;
+        const handleAttendanceExport = () => {
+          const rows = recs.map(a => ({
+            'Event Name': a.eventName,
+            'Event Date': ev?.date?.slice(0, 10) ?? '',
+            'Fold ID': a.leaderId || 'Unassigned',
+            'Fold Leader': a.leaderName,
+            'Member Name': a.memberName,
+            'Role': a.isLeader ? 'Fold Leader' : 'Youth Member',
+            'Status': a.present ? 'Present' : 'Absent',
+            'Marked At': a.markedAt ? new Date(a.markedAt).toLocaleString('en-GB') : '',
+          }));
+          exportToCSV(rows, `attendance-${ev?.name?.replace(/\s+/g, '-') ?? 'event'}-${ev?.date?.slice(0, 10) ?? ''}.csv`);
+        };
         return (
           <div className="space-y-4">
             <div className="regal-card p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -582,16 +614,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   {recs.length === 0 ? 'No attendance marked for this event yet.' : `${presentTotal} present · ${recs.length - presentTotal} absent · ${recs.length} marked`}
                 </p>
               </div>
-              <select
-                value={ev?.id || ''}
-                onChange={e => setAttEventId(e.target.value)}
-                className="regal-input text-xs sm:w-72"
-                aria-label="Event"
-              >
-                {events.map(e => (
-                  <option key={e.id} value={e.id}>{e.name} ({e.date?.slice(0, 10)})</option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <select
+                  value={ev?.id || ''}
+                  onChange={e => setAttEventId(e.target.value)}
+                  className="regal-input text-xs sm:w-72"
+                  aria-label="Event"
+                >
+                  {events.map(e => (
+                    <option key={e.id} value={e.id}>{e.name} ({e.date?.slice(0, 10)})</option>
+                  ))}
+                </select>
+                <button
+                  onClick={handleAttendanceExport}
+                  disabled={recs.length === 0}
+                  className="btn-secondary px-3 py-2 text-xs font-semibold flex items-center gap-1.5 flex-shrink-0 disabled:opacity-40"
+                >
+                  <Download className="w-3.5 h-3.5 text-[var(--gold)]" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
             </div>
 
             {folds.map(f => {
@@ -646,7 +688,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <label className="text-xs font-semibold text-[var(--deep)]">Period:</label>
               <select
                 value={selectedPerfPeriod}
@@ -658,6 +700,46 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
+              <button
+                onClick={() => {
+                  const rows: Record<string, string | number | null>[] = [];
+                  periodsToShow.forEach(period => {
+                    const rankedRows = [...leaders]
+                      .map(leader => {
+                        const foldSize = leader.members.length;
+                        const relevantSubs = submissions.filter(s => s.leaderId === leader.id && s.period === period);
+                        const fuCount = relevantSubs.filter(s => s.type === 'followup').length;
+                        const visCount = relevantSubs.filter(s => s.type === 'visitation').length;
+                        const total = fuCount + visCount;
+                        const reportedNames = new Set(relevantSubs.map(s => s.memberName.trim().toLowerCase()));
+                        const uniqueCount = leader.members.filter(m => reportedNames.has(m.name.trim().toLowerCase())).length;
+                        const rate = foldSize > 0 ? Math.round((uniqueCount / foldSize) * 100) : null;
+                        return { leader, foldSize, fuCount, visCount, total, uniqueCount, rate };
+                      })
+                      .sort((a, b) => b.total - a.total || a.leader.name.localeCompare(b.leader.name));
+                    rankedRows.forEach(({ leader, foldSize, fuCount, visCount, total, uniqueCount, rate }, idx) => {
+                      rows.push({
+                        'Period': period,
+                        'Rank': total === 0 ? 'No submissions' : `#${idx + 1}`,
+                        'Leader ID': leader.id,
+                        'Leader Name': leader.name,
+                        'Fold Size': foldSize,
+                        'Follow-Ups': fuCount,
+                        'Visitations': visCount,
+                        'Total Submissions': total,
+                        'Members Reported': uniqueCount,
+                        'Coverage Rate (%)': rate ?? 'N/A',
+                      });
+                    });
+                  });
+                  exportToCSV(rows, `leader-performance-${selectedPerfPeriod === 'ALL' ? 'all-periods' : selectedPerfPeriod}.csv`);
+                }}
+                disabled={periodsToShow.length === 0}
+                className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--gold)]" />
+                <span>Export CSV</span>
+              </button>
             </div>
           </div>
 
@@ -884,17 +966,41 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         return (
         <div className="space-y-6">
           <div className="regal-card p-6 space-y-1">
-            <h3 className="font-serif text-lg font-bold text-[var(--deep)] flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-[var(--gold)]" />
-              Follow-Up Impact on Attendance
-            </h3>
-            <p className="text-xs text-[var(--muted)]">
-              Does regular follow-up actually correlate with a youth showing up? Measured across
-              {' '}{withAttendance.length} member{withAttendance.length === 1 ? '' : 's'} who have at least one attendance record
-              {memberStats.length - withAttendance.length > 0 && (
-                <> ({memberStats.length - withAttendance.length} excluded -- never marked at an event)</>
-              )}.
-            </p>
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="font-serif text-lg font-bold text-[var(--deep)] flex items-center gap-2">
+                  <TrendingUp className="w-5 h-5 text-[var(--gold)]" />
+                  Follow-Up Impact on Attendance
+                </h3>
+                <p className="text-xs text-[var(--muted)]">
+                  Does regular follow-up actually correlate with a youth showing up? Measured across
+                  {' '}{withAttendance.length} member{withAttendance.length === 1 ? '' : 's'} who have at least one attendance record
+                  {memberStats.length - withAttendance.length > 0 && (
+                    <> ({memberStats.length - withAttendance.length} excluded -- never marked at an event)</>
+                  )}.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  const rows = memberStats.map(m => ({
+                    'Member Name': m.name,
+                    'Leader ID': m.leaderId,
+                    'Leader Name': m.leaderName,
+                    'Periods Contacted': m.contactedPeriods,
+                    'Total Contacts': m.totalContacts,
+                    'Events Present': m.present,
+                    'Events Marked': m.totalMarked,
+                    'Attendance Rate (%)': m.totalMarked > 0 ? Math.round((m.present / m.totalMarked) * 100) : 'N/A',
+                  }));
+                  exportToCSV(rows, 'followup-impact.csv');
+                }}
+                disabled={memberStats.length === 0}
+                className="btn-secondary px-3 py-2 text-xs font-semibold flex items-center gap-1.5 flex-shrink-0 disabled:opacity-40"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--gold)]" />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           {withAttendance.length < 3 ? (
@@ -1457,6 +1563,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         const filteredSubs = submissions.filter(s => {
           if (subTypeFilter !== 'all' && s.type !== subTypeFilter) return false;
           if (subLeaderFilter !== 'all' && s.leaderId !== subLeaderFilter) return false;
+          if (subPeriodFilter !== 'all' && s.period !== subPeriodFilter) return false;
           if (subSearch.trim()) {
             const q = subSearch.trim().toLowerCase();
             if (!s.memberName.toLowerCase().includes(q) && !s.leaderName.toLowerCase().includes(q)) return false;
@@ -1478,7 +1585,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         });
         groups.sort((a, b) => a.leaderId.localeCompare(b.leaderId));
 
-        const hasActiveFilter = subTypeFilter !== 'all' || subLeaderFilter !== 'all' || subSearch.trim() !== '';
+        const hasActiveFilter = subTypeFilter !== 'all' || subLeaderFilter !== 'all' || subPeriodFilter !== 'all' || subSearch.trim() !== '';
 
         // Sub-group each fold's submissions by member, so one person's whole history
         // reads as a single labeled thread instead of their name repeating on every card.
@@ -1564,6 +1671,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   ))}
                 </select>
 
+                <select
+                  value={subPeriodFilter}
+                  onChange={e => setSubPeriodFilter(e.target.value)}
+                  aria-label="Filter by period"
+                  className="regal-input text-xs py-1.5 w-full sm:w-36"
+                >
+                  <option value="all">All periods</option>
+                  {[...submissionPeriods].sort().reverse().map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+
                 <div className="relative flex-1 sm:flex-none">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
                   <input
@@ -1586,12 +1705,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                 {hasActiveFilter && (
                   <button
-                    onClick={() => { setSubTypeFilter('all'); setSubLeaderFilter('all'); setSubSearch(''); }}
+                    onClick={() => { setSubTypeFilter('all'); setSubLeaderFilter('all'); setSubPeriodFilter('all'); setSubSearch(''); }}
                     className="text-xs font-medium text-[var(--muted)] hover:text-[var(--deep)] px-2 py-1.5"
                   >
                     Clear
                   </button>
                 )}
+
+                <button
+                  onClick={() => {
+                    const rows = filteredSubs.map(s => ({
+                      'Submitted At': new Date(s.submittedAt).toLocaleString('en-GB'),
+                      'Period': s.period,
+                      'Date': s.date || '',
+                      'Leader ID': s.leaderId,
+                      'Leader Name': s.leaderName,
+                      'Member Name': s.memberName,
+                      'Member Phone': s.memberPhone || '',
+                      'Type': s.type === 'followup' ? 'Follow-Up' : 'Visitation',
+                      'Method / Reason': s.type === 'followup' ? s.method : s.reason,
+                      'Context': s.type === 'followup' ? s.context : '',
+                      'Response / Observations': s.type === 'followup' ? (s.response || '') : (s.observations || ''),
+                      'Prayer Needs': s.prayerNeeds || '',
+                      'Outcomes': s.type === 'visitation' ? (s.outcomes || '') : '',
+                    }));
+                    const suffix = hasActiveFilter ? 'filtered' : 'all';
+                    exportToCSV(rows, `submissions-audit-${suffix}.csv`);
+                  }}
+                  disabled={filteredSubs.length === 0}
+                  className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                >
+                  <Download className="w-3.5 h-3.5 text-[var(--gold)]" />
+                  <span>Export CSV</span>
+                </button>
               </div>
             </div>
           </div>
