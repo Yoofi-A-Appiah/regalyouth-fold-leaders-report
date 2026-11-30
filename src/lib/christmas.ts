@@ -1,4 +1,4 @@
-import { randomInt } from 'crypto';
+import { randomInt, randomBytes } from 'crypto';
 import { getDb, getRoster } from './db';
 
 export type Gender = 'male' | 'female';
@@ -8,6 +8,7 @@ export interface Participant {
   gender: Gender;
   phone: string; // normalized 233XXXXXXXXX
   createdAt: string;
+  token?: string; // secret kept on the registering device; reveals the partner after pairing
   group?: number;
   sms?: 'sent' | 'failed';
 }
@@ -58,32 +59,32 @@ export function makeGroups<T>(people: T[]): T[][] {
   return groups;
 }
 
+/** Twilio. TWILIO_FROM is a Twilio phone number (+1...), an approved alphanumeric sender ("RegalYouth"), or a Messaging Service SID (MG...). */
 async function sendSms(to: string, content: string): Promise<boolean> {
-  const { HUBTEL_CLIENT_ID: id, HUBTEL_CLIENT_SECRET: secret, HUBTEL_SENDER_ID: from = 'RegalYouth' } = process.env;
-  if (!id || !secret) {
-    console.error('Hubtel credentials missing');
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM: from } = process.env;
+  if (!sid || !token || !from) {
+    console.error('Twilio credentials missing');
     return false;
   }
+  const form = new URLSearchParams({ To: '+' + to, Body: content });
+  form.set(from.startsWith('MG') ? 'MessagingServiceSid' : 'From', from);
   try {
-    const res = await fetch('https://smsc.hubtel.com/v1/messages/send', {
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64'),
-      },
-      body: JSON.stringify({ From: from, To: to, Content: content }),
+      headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
+      body: form,
     });
-    if (!res.ok) console.error('Hubtel SMS failed', res.status, await res.text());
+    if (!res.ok) console.error('Twilio SMS failed', res.status, await res.text());
     return res.ok;
   } catch (err) {
-    console.error('Hubtel SMS error', err);
+    console.error('Twilio SMS error', err);
     return false;
   }
 }
 
 function smsText(me: Participant, partners: Participant[]): string {
   const list = partners.map(p => `${p.name} (0${p.phone.slice(3)})`).join(' and ');
-  return `Merry Christmas ${me.name.split(' ')[0]}! For the Regal Youth exchange of gifts, your gift partner${partners.length > 1 ? 's are' : ' is'} ${list}. Please call them and prepare a gift.`;
+  return `Merry Christmas ${me.name.split(' ')[0]}. For the Regal Youth exchange of gifts, your gift partner${partners.length > 1 ? 's are' : ' is'} ${list}. Please call them and prepare a gift.`;
 }
 
 async function sendGroupSms(group: Participant[], onlyFailed = false) {
@@ -120,13 +121,14 @@ export async function register(body: { name?: string; gender?: string; phone?: s
     throw new Error('Registration is not open');
   }
   const { people } = await cols();
+  const token = randomBytes(24).toString('hex');
   const res = await people.updateOne(
     { phone },
-    { $setOnInsert: { name, gender, phone, createdAt: new Date().toISOString() } },
+    { $setOnInsert: { name, gender, phone, token, createdAt: new Date().toISOString() } },
     { upsert: true }
   );
   if (!res.upsertedCount) throw new Error('This phone number is already registered');
-  return { ok: true };
+  return { ok: true, token };
 }
 
 // ──────────────── admin ────────────────
@@ -165,8 +167,21 @@ export async function listParticipants() {
       group: p.group ?? null,
       sms: p.sms ?? null,
       inDatabase: known.has(p.phone) || known.has(p.name.toLowerCase()),
+      waNumber: p.phone,
+      message: p.group == null ? null : smsText(p, list.filter(o => o.group === p.group && o.phone !== p.phone)),
     })),
   };
+}
+
+/** Public: the secret token from registration (stored on that device) reveals that person's gift partner(s). */
+export async function findPartner(token: unknown) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{48}$/.test(token)) throw new Error('Not found');
+  const { people } = await cols();
+  const me = await people.findOne({ token });
+  if (!me) throw new Error('Not found');
+  if (me.group == null) throw new Error('Pairing has not happened yet. Please check again later.');
+  const partners = await people.find({ group: me.group, phone: { $ne: me.phone } }).toArray();
+  return { name: me.name, partners: partners.map(o => ({ name: o.name, phone: '0' + o.phone.slice(3) })) };
 }
 
 export async function removeParticipant(phone: string) {

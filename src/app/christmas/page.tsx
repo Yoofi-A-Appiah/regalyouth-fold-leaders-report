@@ -43,7 +43,8 @@ export default function ChristmasPage() {
     setBusy(true);
     setError('');
     try {
-      await post({ action: 'register', ...form });
+      const { token } = await post({ action: 'register', ...form });
+      try { localStorage.setItem(TOKEN_KEY, token); } catch {}
       setDone(true);
       load();
       confetti({ particleCount: 160, spread: 90, origin: { y: 0.55 }, colors: ['#1C7A4D', '#E9C46A', '#F6E7CB', '#0B3D26'] });
@@ -64,7 +65,7 @@ export default function ChristmasPage() {
       <header className="relative z-10 mx-auto max-w-3xl px-4 pt-6 pb-12 text-center sm:pb-14">
         <h1 className="title"><span className="title-sm">Regal Youth</span>Exchange of Gifts</h1>
         <p className="mx-auto mt-3 max-w-sm rounded-xl bg-[#6B0A13]/85 px-4 py-2 text-sm leading-snug text-balance text-[#F6E7CB] shadow-[0_6px_16px_rgba(40,0,0,0.35)]">
-          Register before the time runs out.{state && state.count > 0 && ` ${state.count} ${state.count === 1 ? 'person has' : 'people have'} registered.`}
+          {isClosed ? 'Registration is closed.' : 'Register before the time runs out.'}{state && state.count > 0 && ` ${state.count} ${state.count === 1 ? 'person has' : 'people have'} registered.`}
         </p>
       </header>
 
@@ -102,17 +103,12 @@ export default function ChristmasPage() {
               </div>
             )}
 
-            {isClosed && (
-              <div className="pt-2 text-center">
-                <p className="hand text-4xl font-bold">Registration closed</p>
-                <p className="mt-2 text-[15px] text-[#4A321C]">Everyone has been paired. Check your SMS for the name and number of your gift partner. Merry Christmas!</p>
-              </div>
-            )}
+            {isClosed && <PartnerLookup />}
 
             {isOpen && done && (
               <div className="pt-2 text-center">
                 <p className="hand text-[2.6rem] font-bold leading-none">Thank you, {form.name.split(' ')[0]}!</p>
-                <p className="mt-3 text-[15px] text-[#4A321C]">You are registered. When the time runs out, we will send an SMS to <strong className="font-semibold text-[#2B1A0E]">{form.phone}</strong> with the name and number of your gift partner.</p>
+                <p className="mt-3 text-[15px] text-[#4A321C]">You are registered. When the time runs out, open this page again on this phone to see your gift partner. We will also send it to <strong className="font-semibold text-[#2B1A0E]">{form.phone}</strong> on WhatsApp.</p>
               </div>
             )}
 
@@ -136,7 +132,7 @@ export default function ChristmasPage() {
                 <label className="block">
                   <span className="field-label">Phone number</span>
                   <input className="field" required type="tel" inputMode="tel" autoComplete="tel" placeholder="024 123 4567" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
-                  <span className="mt-1 block text-[13px] leading-snug text-[#4A321C]">Use a number that can receive text messages. We will send your gift partner&apos;s details to it.</span>
+                  <span className="mt-1 block text-[13px] leading-snug text-[#4A321C]">Use your WhatsApp number. We will send your gift partner&apos;s details to it.</span>
                 </label>
                 {error && (
                   <p role="alert" className="flex items-start gap-2 text-sm font-medium text-[#8A0F1A]">
@@ -152,6 +148,46 @@ export default function ChristmasPage() {
 
       </div>
     </main>
+  );
+}
+
+const TOKEN_KEY = 'regal-xmas-token';
+
+function PartnerLookup() {
+  const [result, setResult] = useState<{ name: string; partners: { name: string; phone: string }[] } | null>(null);
+  const [status, setStatus] = useState<'loading' | 'none' | 'error' | 'ok'>('loading');
+
+  useEffect(() => {
+    let token: string | null = null;
+    try { token = localStorage.getItem(TOKEN_KEY); } catch {}
+    if (!token) { setStatus('none'); return; }
+    post({ action: 'lookup', token })
+      .then(r => { setResult(r); setStatus('ok'); })
+      .catch(() => setStatus('error'));
+  }, []);
+
+  if (status === 'ok' && result) {
+    return (
+      <div className="pt-1 text-center">
+        <p className="text-[15px] text-[#4A321C]">{result.name.split(' ')[0]}, your gift partner{result.partners.length > 1 ? 's are' : ' is'}:</p>
+        {result.partners.map(p => (
+          <div key={p.phone} className="mt-3">
+            <p className="hand text-[2.4rem] font-bold leading-none">{p.name}</p>
+            <a href={`tel:${p.phone}`} className="mt-1 inline-block text-lg font-semibold text-[#0F5132] underline underline-offset-4">{p.phone}</a>
+          </div>
+        ))}
+        <p className="mt-4 text-[15px] text-[#4A321C]">Please call them and prepare a gift. Merry Christmas!</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pt-2 text-center">
+      <p className="hand text-4xl font-bold">{status === 'loading' ? 'Loading…' : 'Registration closed'}</p>
+      {status !== 'loading' && (
+        <p className="mt-2 text-[15px] text-[#4A321C]">Everyone has been paired. Your gift partner&apos;s name and number will be sent to you on WhatsApp. Merry Christmas!</p>
+      )}
+    </div>
   );
 }
 

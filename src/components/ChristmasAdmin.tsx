@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Gift, Play, Shuffle, Send, Trash2, ExternalLink, RotateCcw } from 'lucide-react';
+import { Gift, Play, Shuffle, Send, Trash2, ExternalLink, RotateCcw, MessageCircle } from 'lucide-react';
 
-type Row = { id: string; name: string; gender: string; phone: string; group: number | null; sms: string | null; inDatabase: boolean };
+type Row = { id: string; name: string; gender: string; phone: string; group: number | null; sms: string | null; inDatabase: boolean; waNumber: string; message: string | null };
 type State = { endsAt: string | null; status: 'idle' | 'open' | 'pairing' | 'paired'; count: number };
 
 // ponytail: same client-side passcode model as LoginScreen; move to a server session when the portal gets real auth.
@@ -125,7 +125,17 @@ export function ChristmasAdmin() {
                 <td className="p-3 tnum">{r.phone}</td>
                 <td className="p-3 tnum">{r.group ?? '—'}</td>
                 <td className="p-3">{r.sms ?? '—'}</td>
-                <td className="p-3 text-right">
+                <td className="p-3 text-right whitespace-nowrap">
+                  {r.message && (
+                    <a
+                      href={`https://wa.me/${r.waNumber}?text=${encodeURIComponent(r.message)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white bg-[#1E8E4E] hover:bg-[#177A42]"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                    </a>
+                  )}
                   {r.group == null && (
                     <button aria-label={`Remove ${r.name}`} disabled={busy} onClick={() => run({ action: 'remove', phone: r.phone }, `Remove ${r.name}?`)} className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--error)] hover:bg-[var(--error-bg)]">
                       <Trash2 className="w-4 h-4" />

@@ -9,6 +9,7 @@ import {
   runPairing,
   resendFailed,
   resetAll,
+  findPartner,
 } from '@/lib/christmas';
 
 export const dynamic = 'force-dynamic';
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     if (body.action === 'register') return NextResponse.json(await register(body));
+    if (body.action === 'lookup') return NextResponse.json(await findPartner(body.token));
 
     if (!isAdminKey(body.key)) return NextResponse.json({ error: 'Invalid admin passcode' }, { status: 401 });
     switch (body.action) {
