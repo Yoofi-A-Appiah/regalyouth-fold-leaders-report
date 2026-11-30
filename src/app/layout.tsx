@@ -17,8 +17,8 @@ const libreBaskerville = Libre_Baskerville({
 });
 
 export const metadata: Metadata = {
-  title: 'Regal Youth Ministry — Fold Reports',
-  description: 'Fold follow-up system, member visitation, prayer lists, event attendance, and ministry analytics for Regal Youth Ministry.',
+  title: 'Regal Youth Ministry',
+  description: 'Regal Youth Ministry',
   icons: {
     icon: 'https://i.ibb.co/NRNJnvg/regal-youth-logo.png',
   },

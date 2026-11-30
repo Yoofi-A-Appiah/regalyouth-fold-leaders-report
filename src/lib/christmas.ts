@@ -1,0 +1,211 @@
+import { randomInt } from 'crypto';
+import { getDb, getRoster } from './db';
+
+export type Gender = 'male' | 'female';
+export interface Participant {
+  _id?: unknown;
+  name: string;
+  gender: Gender;
+  phone: string; // normalized 233XXXXXXXXX
+  createdAt: string;
+  group?: number;
+  sms?: 'sent' | 'failed';
+}
+interface Config {
+  _id: string;
+  endsAt: string | null;
+  status: 'idle' | 'open' | 'pairing' | 'paired';
+  pairedAt?: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+let indexed = false;
+async function cols() {
+  const db = await getDb();
+  if (!db) throw new Error('Database not configured');
+  const people = db.collection<Participant>('christmas_participants');
+  if (!indexed) {
+    await people.createIndex({ phone: 1 }, { unique: true });
+    indexed = true;
+  }
+  return { people, config: db.collection<Config>('christmas_config') };
+}
+
+/** Ghana numbers: 0XXXXXXXXX / 233XXXXXXXXX / +233XXXXXXXXX -> 233XXXXXXXXX, else null. */
+export function normalizePhone(raw: string): string | null {
+  const d = String(raw || '').replace(/\D/g, '');
+  if (/^0\d{9}$/.test(d)) return '233' + d.slice(1);
+  if (/^233\d{9}$/.test(d)) return d;
+  return null;
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** Random pairs regardless of gender; an odd one out joins the last pair as a trio. */
+export function makeGroups<T>(people: T[]): T[][] {
+  const list = shuffle(people);
+  const groups: T[][] = [];
+  for (let i = 0; i + 1 < list.length; i += 2) groups.push([list[i], list[i + 1]]);
+  if (list.length % 2 && groups.length) groups[groups.length - 1].push(list[list.length - 1]);
+  return groups;
+}
+
+async function sendSms(to: string, content: string): Promise<boolean> {
+  const { HUBTEL_CLIENT_ID: id, HUBTEL_CLIENT_SECRET: secret, HUBTEL_SENDER_ID: from = 'RegalYouth' } = process.env;
+  if (!id || !secret) {
+    console.error('Hubtel credentials missing');
+    return false;
+  }
+  try {
+    const res = await fetch('https://smsc.hubtel.com/v1/messages/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64'),
+      },
+      body: JSON.stringify({ From: from, To: to, Content: content }),
+    });
+    if (!res.ok) console.error('Hubtel SMS failed', res.status, await res.text());
+    return res.ok;
+  } catch (err) {
+    console.error('Hubtel SMS error', err);
+    return false;
+  }
+}
+
+function smsText(me: Participant, partners: Participant[]): string {
+  const list = partners.map(p => `${p.name} (0${p.phone.slice(3)})`).join(' and ');
+  return `Merry Christmas ${me.name.split(' ')[0]}! For the Regal Youth exchange of gifts, your gift partner${partners.length > 1 ? 's are' : ' is'} ${list}. Please call them and prepare a gift.`;
+}
+
+async function sendGroupSms(group: Participant[], onlyFailed = false) {
+  const { people } = await cols();
+  for (const me of group.filter(p => !onlyFailed || p.sms === 'failed')) {
+    const ok = await sendSms(me.phone, smsText(me, group.filter(p => p.phone !== me.phone)));
+    await people.updateOne({ phone: me.phone }, { $set: { sms: ok ? 'sent' : 'failed' } });
+  }
+}
+
+// ──────────────── public ────────────────
+
+export async function getState() {
+  const { people, config } = await cols();
+  const cfg = (await config.findOne({ _id: 'config' })) ?? { _id: 'config', endsAt: null, status: 'idle' as const };
+  // Auto-pair on the first request after the deadline. Atomic claim so only one request runs it.
+  if (cfg.status === 'open' && cfg.endsAt && new Date(cfg.endsAt).getTime() <= Date.now()) {
+    await runPairing(['open']);
+    return getState();
+  }
+  return { endsAt: cfg.endsAt, status: cfg.status, count: await people.countDocuments() };
+}
+
+export async function register(body: { name?: string; gender?: string; phone?: string }) {
+  const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+  const gender = body.gender;
+  const phone = normalizePhone(body.phone || '');
+  if (name.length < 3 || name.length > 80 || !name.includes(' ')) throw new Error('Please enter your full name');
+  if (gender !== 'male' && gender !== 'female') throw new Error('Please select your gender');
+  if (!phone) throw new Error('Enter a valid Ghana phone number, e.g. 0241234567');
+
+  const state = await getState();
+  if (state.status !== 'open' || !state.endsAt || new Date(state.endsAt).getTime() <= Date.now()) {
+    throw new Error('Registration is not open');
+  }
+  const { people } = await cols();
+  const res = await people.updateOne(
+    { phone },
+    { $setOnInsert: { name, gender, phone, createdAt: new Date().toISOString() } },
+    { upsert: true }
+  );
+  if (!res.upsertedCount) throw new Error('This phone number is already registered');
+  return { ok: true };
+}
+
+// ──────────────── admin ────────────────
+
+export function isAdminKey(key: unknown): boolean {
+  return typeof key === 'string' && key === (process.env.CHRISTMAS_ADMIN_KEY || 'regalsuperadmin2026');
+}
+
+export async function startCountdown() {
+  const { config } = await cols();
+  const endsAt = new Date(Date.now() + DAY_MS).toISOString();
+  const res = await config.updateOne(
+    { _id: 'config', status: { $nin: ['pairing', 'paired'] } },
+    { $set: { endsAt, status: 'open' } },
+    { upsert: true }
+  ).catch(() => null); // duplicate-key on upsert => already paired
+  if (!res || (!res.matchedCount && !res.upsertedCount)) throw new Error('Pairing already done');
+  return { ok: true };
+}
+
+export async function listParticipants() {
+  const { people } = await cols();
+  const [list, roster] = await Promise.all([people.find({}).sort({ createdAt: 1 }).toArray(), getRoster()]);
+  const known = new Set<string>();
+  for (const m of [...roster.leaders.flatMap(l => l.members), ...roster.unassigned]) {
+    known.add(m.name.trim().toLowerCase());
+    const p = normalizePhone(m.phone || '');
+    if (p) known.add(p);
+  }
+  return {
+    participants: list.map(p => ({
+      id: String(p._id),
+      name: p.name,
+      gender: p.gender,
+      phone: '0' + p.phone.slice(3),
+      group: p.group ?? null,
+      sms: p.sms ?? null,
+      inDatabase: known.has(p.phone) || known.has(p.name.toLowerCase()),
+    })),
+  };
+}
+
+export async function removeParticipant(phone: string) {
+  const { people } = await cols();
+  const p = normalizePhone(phone);
+  if (p) await people.deleteOne({ phone: p, group: { $exists: false } });
+  return { ok: true };
+}
+
+/** Claims the config (status in `from`) -> pairing, groups everyone, saves groups, sends SMS. */
+export async function runPairing(from: Config['status'][] = ['open', 'pairing']) {
+  const { people, config } = await cols();
+  const claimed = await config.findOneAndUpdate(
+    { _id: 'config', status: { $in: from } },
+    { $set: { status: 'pairing' } }
+  );
+  if (!claimed) throw new Error('Nothing to pair');
+
+  const groups = makeGroups(await people.find({}).toArray());
+  await Promise.all(
+    groups.flatMap((g, i) => g.map(p => people.updateOne({ phone: p.phone }, { $set: { group: i + 1 } })))
+  );
+  await config.updateOne({ _id: 'config' }, { $set: { status: 'paired', pairedAt: new Date().toISOString() } });
+  // ponytail: sequential sends, fine for a few hundred people; switch to Hubtel batch endpoint if it gets slow.
+  for (const g of groups) await sendGroupSms(g);
+  return { ok: true, groups: groups.length };
+}
+
+export async function resendFailed() {
+  const { people } = await cols();
+  const failed = await people.distinct('group', { sms: 'failed' });
+  for (const group of failed) await sendGroupSms(await people.find({ group }).toArray(), true);
+  return { ok: true, groups: failed.length };
+}
+
+
+/** Wipes all registrations, pairs and the countdown. */
+export async function resetAll() {
+  const { people, config } = await cols();
+  await Promise.all([people.deleteMany({}), config.deleteOne({ _id: 'config' })]);
+  return { ok: true };
+}

@@ -49,7 +49,9 @@ import {
   UserPlus,
   UserMinus,
   Download,
+  Gift,
 } from 'lucide-react';
+import { ChristmasAdmin } from './ChristmasAdmin';
 
 function exportToCSV(rows: Record<string, string | number | null | undefined>[], filename: string) {
   if (rows.length === 0) return;
@@ -133,6 +135,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     | 'submissions'
     | 'random'
     | 'executives'
+    | 'christmas'
   >('overview');
 
   // Form states
@@ -336,7 +339,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           { id: 'random', label: 'Random Picker', icon: Shuffle },
           // Only the Super Admin (hardcoded flag, not a passcode session) can designate
           // Fold Coordinators/Executives and curate the resource catalogue.
-          ...(isSuperAdmin ? [{ id: 'executives', label: 'Youth Executives', icon: Crown }] : []),
+          ...(isSuperAdmin ? [{ id: 'executives', label: 'Youth Executives', icon: Crown }, { id: 'christmas', label: 'Christmas Gifts', icon: Gift }] : []),
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -1234,6 +1237,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
         );
       })()}
+
+      {activeTab === 'christmas' && isSuperAdmin && <ChristmasAdmin />}
 
       {/* ── TAB (SUPER ADMIN ONLY): YOUTH EXECUTIVES ── */}
       {activeTab === 'executives' && isSuperAdmin && (() => {
