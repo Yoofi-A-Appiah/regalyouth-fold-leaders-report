@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Gift, Play, Shuffle, Send, Trash2, ExternalLink, RotateCcw, MessageCircle } from 'lucide-react';
+import { Gift, Play, Shuffle, Send, Trash2, ExternalLink, RotateCcw, MessageCircle, Clock } from 'lucide-react';
 
 type Row = { id: string; name: string; gender: string; phone: string; group: number | null; sms: string | null; inDatabase: boolean; waNumber: string; message: string | null };
 type State = { endsAt: string | null; status: 'idle' | 'open' | 'pairing' | 'paired'; count: number };
@@ -40,7 +40,7 @@ export function ChristmasAdmin() {
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
 
-  const run = async (body: { action: string; phone?: string }, confirmText?: string) => {
+  const run = async (body: { action: string; phone?: string; hours?: number }, confirmText?: string) => {
     if (confirmText && !confirm(confirmText)) return;
     setErr('');
     setBusy(true);
@@ -79,6 +79,18 @@ export function ChristmasAdmin() {
           <button disabled={busy} className="btn-gold px-4 py-2 text-xs flex items-center gap-1.5" onClick={() => run({ action: 'start' }, 'Start (or restart) the 24-hour countdown from now?')}>
             <Play className="w-3.5 h-3.5" /> Start 24h countdown
           </button>
+          {state?.status === 'open' && (
+            <button
+              disabled={busy}
+              className="btn-secondary px-4 py-2 text-xs flex items-center gap-1.5"
+              onClick={() => {
+                const hours = Number(prompt('How many hours do you want to add to the countdown?', '6'));
+                if (hours > 0) run({ action: 'addTime', hours });
+              }}
+            >
+              <Clock className="w-3.5 h-3.5" /> Add time
+            </button>
+          )}
           <button disabled={busy} className="btn-secondary px-4 py-2 text-xs flex items-center gap-1.5" onClick={() => run({ action: 'pair' }, 'Close sign-ups, pair everyone and send SMS now?')}>
             <Shuffle className="w-3.5 h-3.5" /> Pair now
           </button>

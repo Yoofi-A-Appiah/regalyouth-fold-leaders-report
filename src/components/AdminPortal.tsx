@@ -50,25 +50,11 @@ import {
   UserMinus,
   Download,
   Gift,
+  UserCheck,
 } from 'lucide-react';
 import { ChristmasAdmin } from './ChristmasAdmin';
-
-function exportToCSV(rows: Record<string, string | number | null | undefined>[], filename: string) {
-  if (rows.length === 0) return;
-  const headers = Object.keys(rows[0]);
-  const escape = (v: string | number | null | undefined) => {
-    const s = String(v ?? '');
-    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [headers.join(','), ...rows.map(r => headers.map(h => escape(r[h])).join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+import { MemberAttendance } from './MemberAttendance';
+import { exportToCSV } from '@/lib/csv';
 
 interface AdminPortalProps {
   stats: AdminStats | null;
@@ -127,6 +113,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     | 'overview'
     | 'events'
     | 'attendance'
+    | 'memberAttendance'
     | 'performance'
     | 'analytics'
     | 'members'
@@ -330,6 +317,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           { id: 'overview', label: 'Overview', icon: LayoutDashboard },
           { id: 'events', label: 'Events', icon: Calendar },
           { id: 'attendance', label: 'Attendance', icon: ClipboardList },
+          { id: 'memberAttendance', label: 'Member Attendance', icon: UserCheck },
           { id: 'performance', label: 'Leader Performance', icon: BarChart3 },
           { id: 'analytics', label: 'Follow-Up Impact', icon: TrendingUp },
           { id: 'members', label: 'Members Directory', icon: Users },
@@ -1237,6 +1225,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
         );
       })()}
+
+      {activeTab === 'memberAttendance' && (
+        <MemberAttendance
+          leaders={leaders}
+          unassigned={unassigned}
+          events={events}
+          attendance={attendance}
+          submissions={submissions}
+          onAssignMember={onAssignMember}
+        />
+      )}
 
       {activeTab === 'christmas' && isSuperAdmin && <ChristmasAdmin />}
 

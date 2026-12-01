@@ -4,6 +4,7 @@ import {
   register,
   isAdminKey,
   startCountdown,
+  addTime,
   listParticipants,
   removeParticipant,
   runPairing,
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
     switch (body.action) {
       case 'list': return NextResponse.json(await listParticipants());
       case 'start': return NextResponse.json(await startCountdown());
+      case 'addTime': return NextResponse.json(await addTime(body.hours));
       case 'remove': return NextResponse.json(await removeParticipant(body.phone));
       case 'pair': return NextResponse.json(await runPairing());
       case 'resend': return NextResponse.json(await resendFailed());

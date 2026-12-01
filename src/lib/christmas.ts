@@ -149,6 +149,21 @@ export async function startCountdown() {
   return { ok: true };
 }
 
+/** Pushes the deadline back by `hours` (from now if it already passed). Only while sign-ups are open. */
+export async function addTime(hours: unknown) {
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0 || h > 168) throw new Error('Enter a number of hours between 1 and 168');
+  const { config } = await cols();
+  const cfg = await config.findOne({ _id: 'config' });
+  if (cfg?.status !== 'open' || !cfg.endsAt) throw new Error('Sign-ups are not open');
+  const base = Math.max(Date.now(), new Date(cfg.endsAt).getTime());
+  const endsAt = new Date(base + h * 3_600_000).toISOString();
+  // Filter on the old endsAt so a concurrent pairing/extension can't be overwritten.
+  const res = await config.updateOne({ _id: 'config', status: 'open', endsAt: cfg.endsAt }, { $set: { endsAt } });
+  if (!res.modifiedCount) throw new Error('Countdown changed, please try again');
+  return { ok: true, endsAt };
+}
+
 export async function listParticipants() {
   const { people } = await cols();
   const [list, roster] = await Promise.all([people.find({}).sort({ createdAt: 1 }).toArray(), getRoster()]);
