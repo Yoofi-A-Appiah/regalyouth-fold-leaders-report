@@ -1,14 +1,14 @@
 'use client';
 
 import React from 'react';
-import { Users, ClipboardCheck, ShieldCheck, Crown } from 'lucide-react';
+import { Users, ClipboardCheck, ShieldCheck, Crown, BarChart3 } from 'lucide-react';
 
 interface BottomNavProps {
-  currentScreen: 'dashboard' | 'attendance' | 'executive' | 'admin';
+  currentScreen: 'dashboard' | 'members' | 'attendance' | 'executive' | 'admin';
   hasFold: boolean;
   isAdmin: boolean;
   isExecutive: boolean;
-  onNavigate: (screen: 'dashboard' | 'attendance' | 'executive' | 'admin') => void;
+  onNavigate: (screen: 'dashboard' | 'members' | 'attendance' | 'executive' | 'admin') => void;
 }
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -22,8 +22,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   // never a one-tap way for a logged-in fold leader to grant themselves access.
   // "My Fold" only hides for the passcode-only admin session, which has no fold at all --
   // a Fold Coordinator or Super Admin still has one and keeps this tab.
-  const items: { id: 'dashboard' | 'attendance' | 'executive' | 'admin'; label: string; Icon: typeof Users }[] = [
-    ...(hasFold ? [{ id: 'dashboard' as const, label: 'My Fold', Icon: Users }] : []),
+  const items: { id: 'dashboard' | 'members' | 'attendance' | 'executive' | 'admin'; label: string; Icon: typeof Users }[] = [
+    ...(hasFold ? [{ id: 'dashboard' as const, label: 'My Fold', Icon: Users }, { id: 'members' as const, label: 'Members', Icon: BarChart3 }] : []),
     { id: 'attendance', label: 'Attendance', Icon: ClipboardCheck },
     ...(isExecutive ? [{ id: 'executive' as const, label: 'Executive', Icon: Crown }] : []),
     ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin', Icon: ShieldCheck }] : []),

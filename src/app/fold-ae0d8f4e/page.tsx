@@ -21,6 +21,7 @@ import { AttendanceScreen } from '@/components/AttendanceScreen';
 import { ExecutiveScreen } from '@/components/ExecutiveScreen';
 import { AdminPortal } from '@/components/AdminPortal';
 import { BottomNav } from '@/components/BottomNav';
+import { MemberAttendance } from '@/components/MemberAttendance';
 import { Toast, ToastMessage } from '@/components/Toast';
 
 export default function Home() {
@@ -36,7 +37,7 @@ export default function Home() {
 
   const [currentLeader, setCurrentLeader] = useState<Leader | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [currentScreen, setCurrentScreen] = useState<'login' | 'dashboard' | 'attendance' | 'executive' | 'admin'>('login');
+  const [currentScreen, setCurrentScreen] = useState<'login' | 'dashboard' | 'members' | 'attendance' | 'executive' | 'admin'>('login');
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
 
   // Admin access comes from either the shared passcode (isAdmin, no fold attached) or
@@ -615,6 +616,21 @@ export default function Home() {
             onSelectMember={member => setSelectedMember(member)}
             onOpenAttendance={() => setCurrentScreen('attendance')}
           />
+        ) : currentScreen === 'members' && currentLeader ? (
+          <div className="max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-6">
+            <div>
+              <h2 className="font-serif text-2xl font-bold text-[var(--deep)]">Member Attendance</h2>
+              <p className="text-sm text-[var(--muted)] mt-1">{currentLeader.name}&apos;s fold ({currentLeader.id})</p>
+            </div>
+            <MemberAttendance
+              foldOnly
+              leaders={[currentLeader]}
+              unassigned={[]}
+              events={events}
+              attendance={attendance}
+              submissions={submissions}
+            />
+          </div>
         ) : currentScreen === 'attendance' && canMarkAll ? (
           <AttendanceScreen
             mode="all"
@@ -694,7 +710,7 @@ export default function Home() {
       {currentScreen !== 'login' && (
         <BottomNav
           currentScreen={
-            currentScreen === 'admin' || currentScreen === 'attendance' || currentScreen === 'executive'
+            currentScreen === 'admin' || currentScreen === 'attendance' || currentScreen === 'executive' || currentScreen === 'members'
               ? currentScreen
               : 'dashboard'
           }
@@ -708,8 +724,8 @@ export default function Home() {
             } else if (screen === 'executive') {
               // BottomNav only renders this tab when the flag is already true.
               if (currentLeader?.isExecutive || currentLeader?.isSuperAdmin) setCurrentScreen('executive');
-            } else if (screen === 'dashboard') {
-              if (currentLeader) setCurrentScreen('dashboard');
+            } else if (screen === 'dashboard' || screen === 'members') {
+              if (currentLeader) setCurrentScreen(screen);
             } else if (screen === 'attendance') {
               // Admin (any route) marks attendance across every fold; a fold leader marks just their own.
               if (canMarkAll || currentLeader) setCurrentScreen('attendance');

@@ -12,7 +12,9 @@ interface Props {
   events: EventItem[];
   attendance: AttendanceRecord[];
   submissions: Submission[];
-  onAssignMember: (payload: { memberName: string; fromLeaderId?: string; toLeaderId?: string }) => Promise<void>;
+  onAssignMember?: (payload: { memberName: string; fromLeaderId?: string; toLeaderId?: string }) => Promise<void>;
+  /** Fold leader view: only this fold's people, no unassigned list or fold filters. */
+  foldOnly?: boolean;
 }
 
 type HistoryItem = { eventId: string; eventName: string; date: string; present: boolean; markedBy: string };
@@ -42,7 +44,7 @@ const day = (iso?: string | null) => (iso ? iso.slice(0, 10) : '');
 const contactDate = (s: Submission) => s.date || s.submittedAt;
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
-export function MemberAttendance({ leaders, unassigned, events, attendance, submissions, onAssignMember }: Props) {
+export function MemberAttendance({ leaders, unassigned, events, attendance, submissions, onAssignMember, foldOnly = false }: Props) {
   const [search, setSearch] = useState('');
   const [fold, setFold] = useState('ALL');
   const [sort, setSort] = useState<'needs' | 'rate-asc' | 'rate-desc' | 'missed' | 'followups' | 'name'>('needs');
@@ -71,7 +73,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
     });
     unassigned.forEach(m => add(m.name, '', 'Unassigned', false));
     // People marked at events but no longer on the roster (removed / renamed) still have history.
-    attendance.forEach(a => add(a.memberName, '-', 'Not on roster', !!a.isLeader));
+    if (!foldOnly) attendance.forEach(a => add(a.memberName, '-', 'Not on roster', !!a.isLeader));
 
     attendance.forEach(a => {
       const p = map.get(keyOf(a.memberName));
@@ -116,7 +118,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
       p.needsFollowUp = !p.isLeader && p.missedInARow >= 2 && !(p.lastContact && streakStart && day(p.lastContact) >= day(streakStart));
     });
     return [...map.values()];
-  }, [leaders, unassigned, attendance, submissions, eventById]);
+  }, [leaders, unassigned, attendance, submissions, eventById, foldOnly]);
 
   // Follow-up vs attendance, members only (leaders don't get follow-up reports).
   const compare = useMemo(() => {
@@ -160,16 +162,17 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
     [people]
   );
 
+  const names = useMemo(() => new Set(people.map(p => p.key)), [people]);
   const trend = useMemo(() => {
     const inFold = (a: AttendanceRecord) => trendFold === 'ALL' || a.leaderId === trendFold;
     return [...events]
       .sort((a, b) => a.date.localeCompare(b.date))
       .map(ev => {
-        const recs = attendance.filter(a => a.eventId === ev.id && inFold(a));
+        const recs = attendance.filter(a => a.eventId === ev.id && (foldOnly ? names.has(keyOf(a.memberName)) : inFold(a)));
         return { label: `${fmt(ev.date)}`, name: ev.name, Present: recs.filter(a => a.present).length, Absent: recs.filter(a => !a.present).length, marked: recs.length };
       })
       .filter(d => d.marked > 0);
-  }, [events, attendance, trendFold]);
+  }, [events, attendance, trendFold, foldOnly, names]);
 
   const person = selected ? people.find(p => p.key === selected) : null;
   type TimelineItem = { kind: 'event'; date: string; h: HistoryItem } | { kind: 'contact'; date: string; c: Submission };
@@ -201,7 +204,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
 
   const assign = async (p: Person) => {
     const to = assignTo[p.key] || leaders[0]?.id;
-    if (!to) return;
+    if (!to || !onAssignMember) return;
     setAssigning(p.key);
     try {
       await onAssignMember({ memberName: p.name, toLeaderId: to });
@@ -229,11 +232,11 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
           <h3 className="font-serif text-base font-bold text-[var(--deep)] flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-[var(--gold)]" /> Attendance over time
           </h3>
-          <select value={trendFold} onChange={e => setTrendFold(e.target.value)} className="regal-input text-xs sm:w-64" aria-label="Fold for trend">
+          {!foldOnly && <select value={trendFold} onChange={e => setTrendFold(e.target.value)} className="regal-input text-xs sm:w-64" aria-label="Fold for trend">
             <option value="ALL">All folds + unassigned</option>
             <option value="">Unassigned only</option>
             {foldOptions}
-          </select>
+          </select>}
         </div>
         {trend.length < 2 ? (
           <p className="text-xs text-[var(--muted)]">Needs attendance marked for at least two events to show a trend.</p>
@@ -255,6 +258,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
       </div>
 
       {/* ── Unassigned regulars ── */}
+      {!foldOnly && (
       <div className="regal-card p-5 space-y-3">
         <div>
           <h3 className="font-serif text-base font-bold text-[var(--deep)] flex items-center gap-2">
@@ -292,6 +296,8 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
           </ul>
         )}
       </div>
+
+      )}
 
       {/* ── Follow-up vs attendance ── */}
       <div className="regal-card p-5 space-y-4">
@@ -332,24 +338,24 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
             <h3 className="font-serif text-base font-bold text-[var(--deep)] flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-[var(--gold)]" /> Everyone&apos;s attendance
             </h3>
-            <p className="text-xs text-[var(--muted)] mt-1">Fold members, fold leaders and unassigned people. Click a name to see their full history.</p>
+            <p className="text-xs text-[var(--muted)] mt-1">{foldOnly ? 'Everyone in your fold.' : 'Fold members, fold leaders and unassigned people.'} Click a name to see their full history.</p>
           </div>
           <button onClick={exportRows} disabled={shown.length === 0} className="btn-secondary px-3 py-2 text-xs font-semibold flex items-center gap-1.5 self-start disabled:opacity-40">
             <Download className="w-3.5 h-3.5 text-[var(--gold)]" /> Export CSV
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className={`grid grid-cols-1 gap-2 ${foldOnly ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
           <label className="relative">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name" className="regal-input text-xs pl-8" aria-label="Search by name" />
           </label>
-          <select value={fold} onChange={e => setFold(e.target.value)} className="regal-input text-xs" aria-label="Filter by fold">
+          {!foldOnly && <select value={fold} onChange={e => setFold(e.target.value)} className="regal-input text-xs" aria-label="Filter by fold">
             <option value="ALL">All folds</option>
             <option value="">Unassigned</option>
             <option value="-">Not on roster</option>
             {foldOptions}
-          </select>
+          </select>}
           <select value={sort} onChange={e => setSort(e.target.value as typeof sort)} className="regal-input text-xs" aria-label="Sort">
             <option value="needs">Needs follow-up first</option>
             <option value="rate-asc">Lowest attendance first</option>
