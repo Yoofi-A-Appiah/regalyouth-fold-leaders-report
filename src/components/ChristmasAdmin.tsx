@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Gift, Play, Shuffle, Send, Trash2, ExternalLink, RotateCcw, MessageCircle, Clock } from 'lucide-react';
 
-type Row = { id: string; name: string; gender: string; phone: string; group: number | null; sms: string | null; inDatabase: boolean; waNumber: string; message: string | null };
+type Row = { id: string; name: string; gender: string; phone: string; group: number | null; giftTo: string | null; sms: string | null; inDatabase: boolean; waNumber: string; message: string | null };
 type State = { endsAt: string | null; status: 'idle' | 'open' | 'pairing' | 'paired'; count: number };
 
 // ponytail: same client-side passcode model as LoginScreen; move to a server session when the portal gets real auth.
@@ -91,6 +91,18 @@ export function ChristmasAdmin() {
               <Clock className="w-3.5 h-3.5" /> Add time
             </button>
           )}
+          {state?.status === 'paired' && (
+            <button
+              disabled={busy}
+              className="btn-secondary px-4 py-2 text-xs flex items-center gap-1.5"
+              onClick={() => {
+                const hours = Number(prompt(`Reopen sign-ups for how many hours?\n\nAll ${rows.length} sign-ups stay. The current pairs are cleared and everyone is re-drawn when the time runs out (or when you press Pair now).`, '24'));
+                if (hours > 0) run({ action: 'reopen', hours });
+              }}
+            >
+              <Clock className="w-3.5 h-3.5" /> Reopen with more time
+            </button>
+          )}
           <button disabled={busy} className="btn-secondary px-4 py-2 text-xs flex items-center gap-1.5" onClick={() => run({ action: 'pair' }, 'Close sign-ups, pair everyone and send SMS now?')}>
             <Shuffle className="w-3.5 h-3.5" /> Pair now
           </button>
@@ -119,7 +131,7 @@ export function ChristmasAdmin() {
               <th className="p-3 font-semibold">Name</th>
               <th className="p-3 font-semibold">Gender</th>
               <th className="p-3 font-semibold">Phone</th>
-              <th className="p-3 font-semibold">Group</th>
+              <th className="p-3 font-semibold">Buys for</th>
               <th className="p-3 font-semibold">SMS</th>
               <th className="p-3" />
             </tr>
@@ -135,7 +147,7 @@ export function ChristmasAdmin() {
                 </td>
                 <td className="p-3 capitalize">{r.gender}</td>
                 <td className="p-3 tnum">{r.phone}</td>
-                <td className="p-3 tnum">{r.group ?? '—'}</td>
+                <td className="p-3">{r.giftTo ?? '—'}</td>
                 <td className="p-3">{r.sms ?? '—'}</td>
                 <td className="p-3 text-right whitespace-nowrap">
                   {r.message && (

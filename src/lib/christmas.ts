@@ -9,7 +9,8 @@ export interface Participant {
   phone: string; // normalized 233XXXXXXXXX
   createdAt: string;
   token?: string; // secret kept on the registering device; reveals the partner after pairing
-  group?: number;
+  group?: number; // position in the gift chain; set once paired
+  giftTo?: string; // phone of the person this participant buys for
   sms?: 'sent' | 'failed';
 }
 interface Config {
@@ -50,13 +51,10 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-/** Random pairs regardless of gender; an odd one out joins the last pair as a trio. */
-export function makeGroups<T>(people: T[]): T[][] {
+/** One random loop: each person buys for the next, the last buys for the first. Nobody gets themselves, and with 3+ people nobody is mutual. */
+export function makeChain<T>(people: T[]): [giver: T, receiver: T][] {
   const list = shuffle(people);
-  const groups: T[][] = [];
-  for (let i = 0; i + 1 < list.length; i += 2) groups.push([list[i], list[i + 1]]);
-  if (list.length % 2 && groups.length) groups[groups.length - 1].push(list[list.length - 1]);
-  return groups;
+  return list.map((p, i) => [p, list[(i + 1) % list.length]]);
 }
 
 /** Twilio. TWILIO_FROM is a Twilio phone number (+1...), an approved alphanumeric sender ("RegalYouth"), or a Messaging Service SID (MG...). */
@@ -82,17 +80,14 @@ async function sendSms(to: string, content: string): Promise<boolean> {
   }
 }
 
-function smsText(me: Participant, partners: Participant[]): string {
-  const list = partners.map(p => `${p.name} (0${p.phone.slice(3)})`).join(' and ');
-  return `Merry Christmas ${me.name.split(' ')[0]}. For the Regal Youth exchange of gifts, your gift partner${partners.length > 1 ? 's are' : ' is'} ${list}. Please call them and prepare a gift.`;
+function smsText(me: Participant, to: Participant): string {
+  return `Merry Christmas ${me.name.split(' ')[0]}. For the Regal Youth exchange of gifts, you are buying a gift for ${to.name} (0${to.phone.slice(3)}). Keep it a surprise!`;
 }
 
-async function sendGroupSms(group: Participant[], onlyFailed = false) {
+async function sendGiftSms(me: Participant, to: Participant) {
   const { people } = await cols();
-  for (const me of group.filter(p => !onlyFailed || p.sms === 'failed')) {
-    const ok = await sendSms(me.phone, smsText(me, group.filter(p => p.phone !== me.phone)));
-    await people.updateOne({ phone: me.phone }, { $set: { sms: ok ? 'sent' : 'failed' } });
-  }
+  const ok = await sendSms(me.phone, smsText(me, to));
+  await people.updateOne({ phone: me.phone }, { $set: { sms: ok ? 'sent' : 'failed' } });
 }
 
 // ──────────────── public ────────────────
@@ -164,6 +159,18 @@ export async function addTime(hours: unknown) {
   return { ok: true, endsAt };
 }
 
+/** After pairing: clears every pair (keeps all sign-ups and their reveal tokens) and reopens sign-ups for `hours`. The draw reruns when time is up or on "Pair now". */
+export async function reopen(hours: unknown) {
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0 || h > 168) throw new Error('Enter a number of hours between 1 and 168');
+  const { people, config } = await cols();
+  const endsAt = new Date(Date.now() + h * 3_600_000).toISOString();
+  const res = await config.updateOne({ _id: 'config', status: 'paired' }, { $set: { status: 'open', endsAt }, $unset: { pairedAt: '' } });
+  if (!res.modifiedCount) throw new Error('Only possible after pairing has finished');
+  await people.updateMany({}, { $unset: { group: '', giftTo: '', sms: '' } });
+  return { ok: true, endsAt };
+}
+
 export async function listParticipants() {
   const { people } = await cols();
   const [list, roster] = await Promise.all([people.find({}).sort({ createdAt: 1 }).toArray(), getRoster()]);
@@ -173,30 +180,36 @@ export async function listParticipants() {
     const p = normalizePhone(m.phone || '');
     if (p) known.add(p);
   }
+  const byPhone = new Map(list.map(p => [p.phone, p]));
   return {
-    participants: list.map(p => ({
-      id: String(p._id),
-      name: p.name,
-      gender: p.gender,
-      phone: '0' + p.phone.slice(3),
-      group: p.group ?? null,
-      sms: p.sms ?? null,
-      inDatabase: known.has(p.phone) || known.has(p.name.toLowerCase()),
-      waNumber: p.phone,
-      message: p.group == null ? null : smsText(p, list.filter(o => o.group === p.group && o.phone !== p.phone)),
-    })),
+    participants: list.map(p => {
+      const to = p.giftTo ? byPhone.get(p.giftTo) : undefined;
+      return {
+        id: String(p._id),
+        name: p.name,
+        gender: p.gender,
+        phone: '0' + p.phone.slice(3),
+        group: p.group ?? null,
+        giftTo: to?.name ?? null,
+        sms: p.sms ?? null,
+        inDatabase: known.has(p.phone) || known.has(p.name.toLowerCase()),
+        waNumber: p.phone,
+        message: to ? smsText(p, to) : null,
+      };
+    }),
   };
 }
 
-/** Public: the secret token from registration (stored on that device) reveals that person's gift partner(s). */
+/** Public: the secret token from registration (stored on that device) reveals who that person buys for. */
 export async function findPartner(token: unknown) {
   if (typeof token !== 'string' || !/^[0-9a-f]{48}$/.test(token)) throw new Error('Not found');
   const { people } = await cols();
   const me = await people.findOne({ token });
   if (!me) throw new Error('Not found');
-  if (me.group == null) throw new Error('Pairing has not happened yet. Please check again later.');
-  const partners = await people.find({ group: me.group, phone: { $ne: me.phone } }).toArray();
-  return { name: me.name, partners: partners.map(o => ({ name: o.name, phone: '0' + o.phone.slice(3) })) };
+  if (!me.giftTo) throw new Error('Pairing has not happened yet. Please check again later.');
+  const to = await people.findOne({ phone: me.giftTo });
+  if (!to) throw new Error('Not found');
+  return { name: me.name, partners: [{ name: to.name, phone: '0' + to.phone.slice(3) }] };
 }
 
 export async function removeParticipant(phone: string) {
@@ -206,29 +219,33 @@ export async function removeParticipant(phone: string) {
   return { ok: true };
 }
 
-/** Claims the config (status in `from`) -> pairing, groups everyone, saves groups, sends SMS. */
+/** Claims the config (status in `from`) -> pairing, chains everyone, saves who buys for whom, sends SMS. */
 export async function runPairing(from: Config['status'][] = ['open', 'pairing']) {
   const { people, config } = await cols();
+  if ((await people.countDocuments()) < 2) throw new Error('Need at least 2 people to pair');
   const claimed = await config.findOneAndUpdate(
     { _id: 'config', status: { $in: from } },
     { $set: { status: 'pairing' } }
   );
   if (!claimed) throw new Error('Nothing to pair');
 
-  const groups = makeGroups(await people.find({}).toArray());
+  const chain = makeChain(await people.find({}).toArray());
   await Promise.all(
-    groups.flatMap((g, i) => g.map(p => people.updateOne({ phone: p.phone }, { $set: { group: i + 1 } })))
+    chain.map(([p, to], i) => people.updateOne({ phone: p.phone }, { $set: { group: i + 1, giftTo: to.phone } }))
   );
   await config.updateOne({ _id: 'config' }, { $set: { status: 'paired', pairedAt: new Date().toISOString() } });
-  // ponytail: sequential sends, fine for a few hundred people; switch to Hubtel batch endpoint if it gets slow.
-  for (const g of groups) await sendGroupSms(g);
-  return { ok: true, groups: groups.length };
+  // ponytail: sequential sends, fine for a few hundred people; switch to a batch endpoint if it gets slow.
+  for (const [p, to] of chain) await sendGiftSms(p, to);
+  return { ok: true, groups: chain.length };
 }
 
 export async function resendFailed() {
   const { people } = await cols();
-  const failed = await people.distinct('group', { sms: 'failed' });
-  for (const group of failed) await sendGroupSms(await people.find({ group }).toArray(), true);
+  const failed = await people.find({ sms: 'failed', giftTo: { $exists: true } }).toArray();
+  for (const p of failed) {
+    const to = await people.findOne({ phone: p.giftTo });
+    if (to) await sendGiftSms(p, to);
+  }
   return { ok: true, groups: failed.length };
 }
 

@@ -169,14 +169,14 @@ function PartnerLookup() {
   if (status === 'ok' && result) {
     return (
       <div className="pt-1 text-center">
-        <p className="text-[15px] text-[#4A321C]">{result.name.split(' ')[0]}, your gift partner{result.partners.length > 1 ? 's are' : ' is'}:</p>
+        <p className="text-[15px] text-[#4A321C]">{result.name.split(' ')[0]}, you are buying a gift for:</p>
         {result.partners.map(p => (
           <div key={p.phone} className="mt-3">
             <p className="hand text-[2.4rem] font-bold leading-none">{p.name}</p>
             <a href={`tel:${p.phone}`} className="mt-1 inline-block text-lg font-semibold text-[#0F5132] underline underline-offset-4">{p.phone}</a>
           </div>
         ))}
-        <p className="mt-4 text-[15px] text-[#4A321C]">Please call them and prepare a gift. Merry Christmas!</p>
+        <p className="mt-4 text-[15px] text-[#4A321C]">Keep it a surprise. Someone else is getting you a gift too. Merry Christmas!</p>
       </div>
     );
   }
