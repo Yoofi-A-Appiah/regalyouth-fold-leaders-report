@@ -1,13 +1,29 @@
-export interface Member {
-  id?: number;
+export interface PersonDetails {
+  phone?: string;
+  birthday?: string; // YYYY-MM-DD
+  gender?: string;
+  location?: string;
+  occupation?: string;
+  emergencyContact?: string;
+}
+
+export interface UpdatePersonPayload {
+  personId: string;
+  name: string;
+  details: PersonDetails;
+}
+
+export interface Member extends PersonDetails {
+  personId?: string; // permanent ID; every record links to this, not the name
   leaderId?: string;
   name: string;
   phone: string;
   addedAt?: string;
 }
 
-export interface Leader {
-  id: string;
+export interface Leader extends PersonDetails {
+  id: string; // fold / login ID (FL-001)
+  personId?: string; // permanent ID; kept when promoted or demoted
   name: string;
   addedAt?: string;
   members: Member[];
@@ -22,7 +38,7 @@ export interface FollowUpSubmission {
   period: string;
   leaderId: string;
   leaderName: string;
-  memberId?: string;
+  personId?: string;
   memberName: string;
   memberPhone?: string;
   date: string;
@@ -39,7 +55,7 @@ export interface VisitationSubmission {
   period: string;
   leaderId: string;
   leaderName: string;
-  memberId?: string;
+  personId?: string;
   memberName: string;
   memberPhone?: string;
   date: string;
@@ -57,6 +73,7 @@ export interface PrayerRequest {
   addedAt: string;
   leaderId: string;
   leaderName: string;
+  personId?: string;
   memberName: string;
   memberPhone?: string;
   reason: string;
@@ -68,6 +85,7 @@ export interface NeedsInfoItem {
   addedAt: string;
   leaderId: string;
   leaderName: string;
+  personId?: string;
   memberName: string;
   memberPhone?: string;
   reason: string;
@@ -90,6 +108,7 @@ export interface AttendanceRecord {
   eventName: string;
   leaderId: string;
   leaderName: string;
+  personId?: string;
   memberName: string;
   present: boolean;
   // true when the row is the fold leader themself, not one of their members

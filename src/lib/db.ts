@@ -1,13 +1,16 @@
 "use server"
+import { randomUUID } from 'crypto';
 import { MongoClient, Db } from 'mongodb';
-import { Leader, Member, Submission, PrayerRequest, NeedsInfoItem, EventItem, AttendanceRecord, AdminStats, ExecResource } from './types';
+import { Leader, Member, Submission, PrayerRequest, NeedsInfoItem, EventItem, AttendanceRecord, AdminStats, ExecResource, PersonDetails, UpdatePersonPayload } from './types';
 import { INITIAL_LEADERS, INITIAL_UNASSIGNED, INITIAL_EVENTS } from './seed-data';
 import { currentPeriodKey } from './period';
+import { personKey } from './person';
 
 // In-Memory Fallback Store (active if MONGODB_URI is not set or has placeholders)
+const withId = <T extends object>(p: T) => ({ ...p, personId: randomUUID() as string });
 class MemoryStore {
-  leaders: Leader[] = JSON.parse(JSON.stringify(INITIAL_LEADERS));
-  unassigned: Member[] = JSON.parse(JSON.stringify(INITIAL_UNASSIGNED));
+  leaders: Leader[] = INITIAL_LEADERS.map(l => withId({ ...l, members: l.members.map(withId) }));
+  unassigned: Member[] = INITIAL_UNASSIGNED.map(withId);
   submissions: Submission[] = [];
   prayerList: PrayerRequest[] = [];
   needsInfoList: NeedsInfoItem[] = [];
@@ -48,6 +51,21 @@ export async function getDb(): Promise<Db | null> {
   }
 }
 
+/** The editable details of a person. Use wherever a person is read or moved so nothing gets dropped. */
+function pickDetails(d: any) {
+  return {
+    phone: d.phone || '',
+    birthday: d.birthday || '',
+    gender: d.gender || '',
+    location: d.location || '',
+    occupation: d.occupation || '',
+    emergencyContact: d.emergencyContact || '',
+  };
+}
+
+/** Everything that must travel with a person when they move between folds and roles. */
+const pickPerson = (d: any) => ({ personId: (d.personId || '') as string, name: d.name as string, ...pickDetails(d) });
+
 // Ensure database is initialized with seed data if empty
 let isInitialized = false;
 export async function initDb() {
@@ -64,9 +82,11 @@ export async function initDb() {
       await leadersCol.insertMany(
         INITIAL_LEADERS.map(l => ({
           id: l.id,
+          personId: randomUUID(),
           name: l.name,
           addedAt: new Date().toISOString(),
           members: l.members.map(m => ({
+            personId: randomUUID(),
             name: m.name,
             phone: m.phone || '',
             leaderId: l.id,
@@ -79,6 +99,7 @@ export async function initDb() {
       if (INITIAL_UNASSIGNED.length > 0) {
         await db.collection('unassigned').insertMany(
           INITIAL_UNASSIGNED.map(m => ({
+            personId: randomUUID(),
             name: m.name,
             phone: m.phone || '',
             leaderId: '',
@@ -125,22 +146,20 @@ export async function getRoster(): Promise<{ leaders: Leader[]; unassigned: Memb
 
   const leaders: Leader[] = leadersDocs.map(doc => ({
     id: doc.id,
-    name: doc.name,
+    ...pickPerson(doc),
     addedAt: doc.addedAt,
     isExecutive: !!doc.isExecutive,
     isSuperAdmin: !!doc.isSuperAdmin,
     isFoldCoordinator: !!doc.isFoldCoordinator,
     members: (doc.members || []).map((m: any) => ({
-      name: m.name,
-      phone: m.phone || '',
+      ...pickPerson(m),
       leaderId: doc.id,
       addedAt: m.addedAt,
     })),
   }));
 
   const unassigned: Member[] = unassignedDocs.map(doc => ({
-    name: doc.name,
-    phone: doc.phone || '',
+    ...pickPerson(doc),
     leaderId: '',
     addedAt: doc.addedAt,
   }));
@@ -157,7 +176,7 @@ export async function addLeader(data: { id: string; name: string }): Promise<{ o
     if (memStore.leaders.some(l => l.id.toLowerCase() === id.toLowerCase())) {
       throw new Error('Leader with this ID already exists');
     }
-    memStore.leaders.push({ id, name, members: [] });
+    memStore.leaders.push({ id, personId: randomUUID(), name, members: [] });
     return { ok: true };
   }
 
@@ -167,6 +186,7 @@ export async function addLeader(data: { id: string; name: string }): Promise<{ o
 
   await db.collection('leaders').insertOne({
     id,
+    personId: randomUUID(),
     name,
     addedAt: new Date().toISOString(),
     members: [],
@@ -217,21 +237,15 @@ export async function addMember(data: { name: string; phone?: string; leaderId?:
   const name = data.name.trim();
   const phone = data.phone?.trim() || '';
   const leaderId = data.leaderId?.trim() || '';
+  const member = { personId: randomUUID(), name, phone, leaderId, addedAt: new Date().toISOString() };
+  // Two people may share a name; same name and same phone is a double entry.
+  const isSame = (m: any) => m.name.toLowerCase() === name.toLowerCase() && (m.phone || '') === phone;
 
   if (!db) {
-    if (leaderId) {
-      const leader = memStore.leaders.find(l => l.id === leaderId);
-      if (leader) {
-        if (leader.members.some(m => m.name.toLowerCase() === name.toLowerCase())) {
-          throw new Error('Member already exists in this fold');
-        }
-        leader.members.push({ name, phone, leaderId });
-      } else {
-        memStore.unassigned.push({ name, phone, leaderId: '' });
-      }
-    } else {
-      memStore.unassigned.push({ name, phone, leaderId: '' });
-    }
+    const leader = memStore.leaders.find(l => l.id === leaderId);
+    if (leaderId && !leader) throw new Error('Fold leader not found');
+    if (leader?.members.some(isSame)) throw new Error('Member already exists in this fold');
+    (leader ? leader.members : memStore.unassigned).push(member);
     return { ok: true };
   }
 
@@ -239,194 +253,150 @@ export async function addMember(data: { name: string; phone?: string; leaderId?:
   if (leaderId) {
     const leader = await db.collection('leaders').findOne({ id: leaderId });
     if (!leader) throw new Error('Fold leader not found');
-
-    const exists = (leader.members || []).some((m: any) => m.name.toLowerCase() === name.toLowerCase());
-    if (exists) throw new Error('Member already exists in this fold');
-
-    await db.collection('leaders').updateOne(
-      { id: leaderId },
-      { $push: { members: { name, phone, leaderId, addedAt: new Date().toISOString() } } as any }
-    );
+    if ((leader.members || []).some(isSame)) throw new Error('Member already exists in this fold');
+    await db.collection('leaders').updateOne({ id: leaderId }, { $push: { members: member } as any });
   } else {
-    await db.collection('unassigned').insertOne({
-      name,
-      phone,
-      leaderId: '',
-      addedAt: new Date().toISOString(),
-    });
+    await db.collection('unassigned').insertOne(member);
   }
   return { ok: true };
 }
 
-export async function assignMember(data: { memberName: string; fromLeaderId?: string; toLeaderId?: string }): Promise<{ ok: boolean }> {
+function requirePersonId(id: unknown): string {
+  if (typeof id !== 'string' || !id) throw new Error('Refresh the page and try again');
+  return id;
+}
+
+/** Finds a member (not a leader) by ID, in whichever fold they are in. foldId '' = unassigned. */
+async function findMember(db: Db | null, personId: string): Promise<{ foldId: string; member: any }> {
+  const leader = db
+    ? await db.collection('leaders').findOne({ 'members.personId': personId })
+    : memStore.leaders.find(l => l.members.some(m => m.personId === personId));
+  const member = leader
+    ? leader.members.find((m: any) => m.personId === personId)
+    : db
+      ? await db.collection('unassigned').findOne({ personId })
+      : memStore.unassigned.find(m => m.personId === personId);
+  if (!member) throw new Error('Member not found. Refresh the page and try again.');
+  return { foldId: leader?.id || '', member };
+}
+
+async function pullMember(db: Db | null, foldId: string, personId: string) {
+  if (!db) {
+    const keep = (m: Member) => m.personId !== personId;
+    const leader = memStore.leaders.find(l => l.id === foldId);
+    if (leader) leader.members = leader.members.filter(keep);
+    else memStore.unassigned = memStore.unassigned.filter(keep);
+  } else if (foldId) {
+    await db.collection('leaders').updateOne({ id: foldId }, { $pull: { members: { personId } } } as any);
+  } else {
+    await db.collection('unassigned').deleteOne({ personId });
+  }
+}
+
+const RECORD_COLLECTIONS = ['attendance', 'submissions', 'prayerList', 'needsInfoList'] as const;
+
+export async function updatePerson(data: UpdatePersonPayload): Promise<{ ok: boolean }> {
+  const personId = requirePersonId(data.personId);
+  const name = String(data.name || '').trim().replace(/\s+/g, ' ');
+  if (!name || name.length > 80) throw new Error('Enter a name');
+  const details = pickDetails(data.details || {});
+  for (const k of Object.keys(details) as (keyof PersonDetails)[]) details[k] = String(details[k]).trim().slice(0, 200);
+  if (details.birthday && (!/^\d{4}-\d{2}-\d{2}$/.test(details.birthday) || details.birthday > new Date().toISOString().slice(0, 10))) {
+    throw new Error('Enter a valid birthday');
+  }
+  if (!['', 'male', 'female'].includes(details.gender)) throw new Error('Select a valid gender');
+
+  const set = { name, ...details };
   const db = await getDb();
-  const memberName = data.memberName.trim();
-  const fromLeaderId = data.fromLeaderId?.trim() || '';
+  if (!db) {
+    const leader = memStore.leaders.find(l => l.personId === personId);
+    const person = leader ?? (await findMember(db, personId)).member;
+    const oldName = person.name;
+    Object.assign(person, set);
+    for (const c of RECORD_COLLECTIONS) {
+      for (const r of memStore[c]) {
+        if (r.personId === personId) r.memberName = name;
+        if (leader && r.leaderId === leader.id && r.leaderName === oldName) r.leaderName = name;
+      }
+    }
+    return { ok: true };
+  }
+
+  await initDb();
+  const leader = await db.collection('leaders').findOneAndUpdate({ personId }, { $set: set }); // returns the old document
+  let oldName = leader?.name;
+  if (!leader) {
+    const { foldId, member } = await findMember(db, personId);
+    oldName = member.name;
+    const res = foldId
+      ? await db.collection('leaders').updateOne(
+          { id: foldId, 'members.personId': personId },
+          { $set: Object.fromEntries(Object.entries(set).map(([k, v]) => [`members.$.${k}`, v])) }
+        )
+      : await db.collection('unassigned').updateOne({ personId }, { $set: set });
+    if (!res.matchedCount) throw new Error('Member not found. Refresh the page and try again.');
+  }
+  // Records store the name for display only; keep it current.
+  if (oldName !== name) {
+    for (const c of RECORD_COLLECTIONS) {
+      await db.collection(c).updateMany({ personId }, { $set: { memberName: name } });
+      if (leader) await db.collection(c).updateMany({ leaderId: leader.id, leaderName: oldName }, { $set: { leaderName: name } });
+    }
+  }
+  return { ok: true };
+}
+
+export async function assignMember(data: { personId: string; toLeaderId?: string }): Promise<{ ok: boolean }> {
+  const personId = requirePersonId(data.personId);
   const toLeaderId = data.toLeaderId?.trim() || '';
+  const db = await getDb();
+  if (db) await initDb();
 
+  const { foldId, member } = await findMember(db, personId);
+  if (foldId === toLeaderId) return { ok: true };
+  const moved = { ...pickPerson(member), leaderId: toLeaderId, addedAt: member.addedAt || new Date().toISOString() };
+
+  // Add to the new fold before removing from the old one, so a failure can't lose the person.
   if (!db) {
-    let foundMember: Member | null = null;
-    if (fromLeaderId) {
-      const fromLead = memStore.leaders.find(l => l.id === fromLeaderId);
-      if (fromLead) {
-        const idx = fromLead.members.findIndex(m => m.name.toLowerCase() === memberName.toLowerCase());
-        if (idx !== -1) {
-          foundMember = fromLead.members.splice(idx, 1)[0];
-        }
-      }
-    } else {
-      const idx = memStore.unassigned.findIndex(m => m.name.toLowerCase() === memberName.toLowerCase());
-      if (idx !== -1) {
-        foundMember = memStore.unassigned.splice(idx, 1)[0];
-      }
-    }
-
-    if (!foundMember) throw new Error('Member not found');
-    foundMember.leaderId = toLeaderId;
-    if (toLeaderId) {
-      const toLead = memStore.leaders.find(l => l.id === toLeaderId);
-      if (toLead) toLead.members.push(foundMember);
-      else memStore.unassigned.push(foundMember);
-    } else {
-      memStore.unassigned.push(foundMember);
-    }
-    return { ok: true };
-  }
-
-  await initDb();
-  let memberData: any = null;
-
-  // 1. Remove from source
-  if (fromLeaderId) {
-    const leader = await db.collection('leaders').findOne({ id: fromLeaderId });
-    if (leader) {
-      memberData = (leader.members || []).find((m: any) => m.name.toLowerCase() === memberName.toLowerCase());
-      await db.collection('leaders').updateOne(
-        { id: fromLeaderId },
-        { $pull: { members: { name: { $regex: new RegExp(`^${memberName}$`, 'i') } } } } as any
-      );
-    }
+    const to = memStore.leaders.find(l => l.id === toLeaderId);
+    if (toLeaderId && !to) throw new Error('Fold leader not found');
+    (to ? to.members : memStore.unassigned).push(moved);
+  } else if (toLeaderId) {
+    const res = await db.collection('leaders').updateOne({ id: toLeaderId }, { $push: { members: moved } as any });
+    if (!res.matchedCount) throw new Error('Fold leader not found');
   } else {
-    memberData = await db.collection('unassigned').findOne({ name: { $regex: new RegExp(`^${memberName}$`, 'i') } });
-    if (memberData) {
-      await db.collection('unassigned').deleteOne({ name: { $regex: new RegExp(`^${memberName}$`, 'i') } });
-    }
+    await db.collection('unassigned').insertOne(moved);
   }
-
-  if (!memberData) throw new Error('Member not found to reassign');
-
-  // 2. Add to destination
-  if (toLeaderId) {
-    await db.collection('leaders').updateOne(
-      { id: toLeaderId },
-      {
-        $push: {
-          members: {
-            name: memberData.name,
-            phone: memberData.phone || '',
-            leaderId: toLeaderId,
-            addedAt: memberData.addedAt || new Date().toISOString(),
-          },
-        },
-      } as any
-    );
-  } else {
-    await db.collection('unassigned').insertOne({
-      name: memberData.name,
-      phone: memberData.phone || '',
-      leaderId: '',
-      addedAt: memberData.addedAt || new Date().toISOString(),
-    });
-  }
-
+  await pullMember(db, foldId, personId);
   return { ok: true };
 }
 
-export async function removeMember(data: { memberName: string; leaderId?: string }): Promise<{ ok: boolean }> {
+export async function removeMember(data: { personId: string }): Promise<{ ok: boolean }> {
+  const personId = requirePersonId(data.personId);
   const db = await getDb();
-  const memberName = data.memberName.trim();
-  const leaderId = data.leaderId?.trim() || '';
-
-  if (!db) {
-    if (leaderId) {
-      const lead = memStore.leaders.find(l => l.id === leaderId);
-      if (lead) {
-        lead.members = lead.members.filter(m => m.name.toLowerCase() !== memberName.toLowerCase());
-      }
-    } else {
-      memStore.unassigned = memStore.unassigned.filter(m => m.name.toLowerCase() !== memberName.toLowerCase());
-    }
-    return { ok: true };
-  }
-
-  await initDb();
-  if (leaderId) {
-    await db.collection('leaders').updateOne(
-      { id: leaderId },
-      { $pull: { members: { name: { $regex: new RegExp(`^${memberName}$`, 'i') } } } } as any
-    );
-  } else {
-    await db.collection('unassigned').deleteOne({ name: { $regex: new RegExp(`^${memberName}$`, 'i') } });
-  }
+  if (db) await initDb();
+  const { foldId } = await findMember(db, personId);
+  await pullMember(db, foldId, personId);
   return { ok: true };
 }
 
-export async function promoteToLeader(data: {
-  memberName: string;
-  fromLeaderId: string;
-  newLeaderId: string;
-}): Promise<{ ok: boolean }> {
-  const db = await getDb();
-  const memberName = data.memberName.trim();
-  const fromLeaderId = data.fromLeaderId.trim().toUpperCase();
+export async function promoteToLeader(data: { personId: string; newLeaderId: string }): Promise<{ ok: boolean }> {
+  const personId = requirePersonId(data.personId);
   const newLeaderId = data.newLeaderId.trim().toUpperCase();
   if (!newLeaderId) throw new Error('New leader ID is required');
+  const db = await getDb();
+  if (db) await initDb();
 
-  if (!db) {
-    let actualName = memberName;
-    if (fromLeaderId) {
-      const fromLead = memStore.leaders.find(l => l.id === fromLeaderId);
-      if (!fromLead) throw new Error('Source fold not found');
-      const idx = fromLead.members.findIndex(m => m.name.toLowerCase() === memberName.toLowerCase());
-      if (idx === -1) throw new Error('Member not found in this fold');
-      actualName = fromLead.members.splice(idx, 1)[0].name;
-    } else {
-      const idx = memStore.unassigned.findIndex(m => m.name.toLowerCase() === memberName.toLowerCase());
-      if (idx === -1) throw new Error('Member not found');
-      actualName = memStore.unassigned.splice(idx, 1)[0].name;
-    }
-    if (memStore.leaders.some(l => l.id.toLowerCase() === newLeaderId.toLowerCase()))
-      throw new Error('A leader with this ID already exists');
-    memStore.leaders.push({ id: newLeaderId, name: actualName, members: [] });
-    return { ok: true };
-  }
+  const { foldId, member } = await findMember(db, personId);
+  const taken = db
+    ? await db.collection('leaders').findOne({ id: newLeaderId })
+    : memStore.leaders.find(l => l.id === newLeaderId);
+  if (taken) throw new Error('A leader with this ID already exists');
 
-  await initDb();
-  let actualName = memberName;
-  if (fromLeaderId) {
-    const fromLead = await db.collection('leaders').findOne({ id: fromLeaderId });
-    if (!fromLead) throw new Error('Source fold not found');
-    const member = (fromLead.members || []).find((m: any) => m.name.toLowerCase() === memberName.toLowerCase());
-    if (!member) throw new Error('Member not found in this fold');
-    actualName = member.name;
-    await db.collection('leaders').updateOne(
-      { id: fromLeaderId },
-      { $pull: { members: { name: { $regex: new RegExp(`^${memberName}$`, 'i') } } } } as any
-    );
-  } else {
-    const memberDoc = await db.collection('unassigned').findOne({ name: { $regex: new RegExp(`^${memberName}$`, 'i') } });
-    if (!memberDoc) throw new Error('Member not found');
-    actualName = memberDoc.name;
-    await db.collection('unassigned').deleteOne({ name: { $regex: new RegExp(`^${memberName}$`, 'i') } });
-  }
-  const existing = await db.collection('leaders').findOne({ id: newLeaderId });
-  if (existing) throw new Error('A leader with this ID already exists');
-  await db.collection('leaders').insertOne({
-    id: newLeaderId,
-    name: actualName,
-    addedAt: new Date().toISOString(),
-    members: [],
-  });
+  const leader = { id: newLeaderId, ...pickPerson(member), addedAt: new Date().toISOString(), members: [] };
+  if (db) await db.collection('leaders').insertOne(leader);
+  else memStore.leaders.push(leader);
+  await pullMember(db, foldId, personId);
   return { ok: true };
 }
 
@@ -445,7 +415,7 @@ export async function demoteLeaderToMember(data: {
     for (const m of leader.members) {
       memStore.unassigned.push({ ...m, leaderId: '' });
     }
-    const newMember: Member = { name: leader.name, phone: '', leaderId: '' };
+    const newMember: Member = { ...pickPerson(leader), leaderId: '' };
     if (toLeaderId) {
       const toLead = memStore.leaders.find(l => l.id === toLeaderId);
       if (toLead) toLead.members.push({ ...newMember, leaderId: toLeaderId });
@@ -468,8 +438,7 @@ export async function demoteLeaderToMember(data: {
     ops.push(
       db.collection('unassigned').insertMany(
         foldMembers.map((m: any) => ({
-          name: m.name,
-          phone: m.phone || '',
+          ...pickPerson(m),
           leaderId: '',
           addedAt: m.addedAt || new Date().toISOString(),
         }))
@@ -477,7 +446,7 @@ export async function demoteLeaderToMember(data: {
     );
   }
 
-  const demotedEntry = { name: leaderDoc.name, phone: leaderDoc.phone || '', addedAt: new Date().toISOString() };
+  const demotedEntry = { ...pickPerson(leaderDoc), addedAt: new Date().toISOString() };
   if (toLeaderId) {
     const toLead = await db.collection('leaders').findOne({ id: toLeaderId });
     if (toLead) {
@@ -518,7 +487,7 @@ export async function getSubmissions(period?: string): Promise<{ submissions: Su
     period: d.period,
     leaderId: d.leaderId,
     leaderName: d.leaderName,
-    memberId: d.memberId || '',
+    personId: d.personId || '',
     memberName: d.memberName,
     memberPhone: d.memberPhone || '',
     date: d.date,
@@ -596,7 +565,7 @@ export async function getAdminStats(): Promise<AdminStats> {
     period: d.period,
     leaderId: d.leaderId,
     leaderName: d.leaderName,
-    memberId: d.memberId || '',
+    personId: d.personId || '',
     memberName: d.memberName,
     memberPhone: d.memberPhone || '',
     date: d.date,
@@ -618,6 +587,12 @@ export async function getAdminStats(): Promise<AdminStats> {
   };
 }
 
+/** Matches one person's entries on a fold's prayer / needs-info list. Entries never linked to an ID match by exact name. */
+const samePerson = (d: { leaderId: string; personId?: string; memberName: string }) =>
+  d.personId
+    ? { leaderId: String(d.leaderId), personId: String(d.personId) }
+    : { leaderId: String(d.leaderId), memberName: String(d.memberName), personId: { $in: ['', null] as any[] } };
+
 // ──────────────── PRAYER LIST ────────────────
 export async function getPrayerList(): Promise<{ prayerList: PrayerRequest[] }> {
   const db = await getDb();
@@ -632,6 +607,7 @@ export async function getPrayerList(): Promise<{ prayerList: PrayerRequest[] }> 
     addedAt: d.addedAt,
     leaderId: d.leaderId,
     leaderName: d.leaderName,
+    personId: d.personId || '',
     memberName: d.memberName,
     memberPhone: d.memberPhone || '',
     reason: d.reason || '',
@@ -646,13 +622,14 @@ export async function addPrayerRequest(data: any): Promise<{ ok: boolean }> {
 
   if (!db) {
     memStore.prayerList = memStore.prayerList.filter(
-      item => !(item.leaderId === data.leaderId && item.memberName.toLowerCase() === data.memberName.toLowerCase())
+      item => !(item.leaderId === data.leaderId && personKey(item) === personKey(data))
     );
     memStore.prayerList.unshift({
       id: Date.now(),
       addedAt,
       leaderId: data.leaderId,
       leaderName: data.leaderName,
+      personId: data.personId || '',
       memberName: data.memberName,
       memberPhone: data.memberPhone || '',
       reason: data.reason || '',
@@ -662,15 +639,13 @@ export async function addPrayerRequest(data: any): Promise<{ ok: boolean }> {
   }
 
   await initDb();
-  await db.collection('prayerList').deleteMany({
-    leaderId: data.leaderId,
-    memberName: { $regex: new RegExp(`^${data.memberName}$`, 'i') },
-  });
+  await db.collection('prayerList').deleteMany(samePerson(data));
 
   await db.collection('prayerList').insertOne({
     addedAt,
     leaderId: data.leaderId,
     leaderName: data.leaderName,
+    personId: data.personId || '',
     memberName: data.memberName,
     memberPhone: data.memberPhone || '',
     reason: data.reason || '',
@@ -679,20 +654,17 @@ export async function addPrayerRequest(data: any): Promise<{ ok: boolean }> {
   return { ok: true };
 }
 
-export async function removePrayerRequest(data: { leaderId: string; memberName: string }): Promise<{ ok: boolean }> {
+export async function removePrayerRequest(data: { leaderId: string; personId?: string; memberName: string }): Promise<{ ok: boolean }> {
   const db = await getDb();
   if (!db) {
     memStore.prayerList = memStore.prayerList.filter(
-      item => !(item.leaderId === data.leaderId && item.memberName.toLowerCase() === data.memberName.toLowerCase())
+      item => !(item.leaderId === data.leaderId && personKey(item) === personKey(data))
     );
     return { ok: true };
   }
 
   await initDb();
-  await db.collection('prayerList').deleteMany({
-    leaderId: data.leaderId,
-    memberName: { $regex: new RegExp(`^${data.memberName}$`, 'i') },
-  });
+  await db.collection('prayerList').deleteMany(samePerson(data));
   return { ok: true };
 }
 
@@ -710,6 +682,7 @@ export async function getNeedsInfoList(): Promise<{ needsInfoList: NeedsInfoItem
     addedAt: d.addedAt,
     leaderId: d.leaderId,
     leaderName: d.leaderName,
+    personId: d.personId || '',
     memberName: d.memberName,
     memberPhone: d.memberPhone || '',
     reason: d.reason || '',
@@ -724,13 +697,14 @@ export async function addNeedsInfo(data: any): Promise<{ ok: boolean }> {
 
   if (!db) {
     memStore.needsInfoList = memStore.needsInfoList.filter(
-      item => !(item.leaderId === data.leaderId && item.memberName.toLowerCase() === data.memberName.toLowerCase())
+      item => !(item.leaderId === data.leaderId && personKey(item) === personKey(data))
     );
     memStore.needsInfoList.unshift({
       id: Date.now(),
       addedAt,
       leaderId: data.leaderId,
       leaderName: data.leaderName,
+      personId: data.personId || '',
       memberName: data.memberName,
       memberPhone: data.memberPhone || '',
       reason: data.reason || '',
@@ -740,15 +714,13 @@ export async function addNeedsInfo(data: any): Promise<{ ok: boolean }> {
   }
 
   await initDb();
-  await db.collection('needsInfoList').deleteMany({
-    leaderId: data.leaderId,
-    memberName: { $regex: new RegExp(`^${data.memberName}$`, 'i') },
-  });
+  await db.collection('needsInfoList').deleteMany(samePerson(data));
 
   await db.collection('needsInfoList').insertOne({
     addedAt,
     leaderId: data.leaderId,
     leaderName: data.leaderName,
+    personId: data.personId || '',
     memberName: data.memberName,
     memberPhone: data.memberPhone || '',
     reason: data.reason || '',
@@ -757,20 +729,17 @@ export async function addNeedsInfo(data: any): Promise<{ ok: boolean }> {
   return { ok: true };
 }
 
-export async function removeNeedsInfo(data: { leaderId: string; memberName: string }): Promise<{ ok: boolean }> {
+export async function removeNeedsInfo(data: { leaderId: string; personId?: string; memberName: string }): Promise<{ ok: boolean }> {
   const db = await getDb();
   if (!db) {
     memStore.needsInfoList = memStore.needsInfoList.filter(
-      item => !(item.leaderId === data.leaderId && item.memberName.toLowerCase() === data.memberName.toLowerCase())
+      item => !(item.leaderId === data.leaderId && personKey(item) === personKey(data))
     );
     return { ok: true };
   }
 
   await initDb();
-  await db.collection('needsInfoList').deleteMany({
-    leaderId: data.leaderId,
-    memberName: { $regex: new RegExp(`^${data.memberName}$`, 'i') },
-  });
+  await db.collection('needsInfoList').deleteMany(samePerson(data));
   return { ok: true };
 }
 
@@ -853,6 +822,7 @@ export async function getAttendance(eventId?: string, leaderId?: string): Promis
     eventName: d.eventName,
     leaderId: d.leaderId,
     leaderName: d.leaderName,
+    personId: d.personId || '',
     memberName: d.memberName,
     present: d.present,
     isLeader: !!d.isLeader,
@@ -865,7 +835,7 @@ export async function markAttendance(data: {
   eventName: string;
   leaderId: string;
   leaderName: string;
-  attendance: { memberName: string; present: boolean; isLeader?: boolean }[];
+  attendance: { personId?: string; memberName: string; present: boolean; isLeader?: boolean }[];
   markedAt?: string;
 }): Promise<{ ok: boolean }> {
   const db = await getDb();
@@ -883,6 +853,7 @@ export async function markAttendance(data: {
         eventName: data.eventName,
         leaderId: data.leaderId,
         leaderName: data.leaderName,
+        personId: item.personId || '',
         memberName: item.memberName,
         present: item.present,
         isLeader: !!item.isLeader,
@@ -906,6 +877,7 @@ export async function markAttendance(data: {
         eventName: data.eventName,
         leaderId: data.leaderId,
         leaderName: data.leaderName,
+        personId: item.personId || '',
         memberName: item.memberName,
         present: item.present,
         isLeader: !!item.isLeader,

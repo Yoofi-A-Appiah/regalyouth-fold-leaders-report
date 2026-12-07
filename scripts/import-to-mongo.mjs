@@ -44,4 +44,4 @@ await replace('prayerList', data.prayerList);
 await replace('submissions', data.submissions);
 
 await client.close();
-console.log('\nDone.');
+console.log('\nDone. Now run scripts/person-ids.mjs --apply to link people and records by ID.');

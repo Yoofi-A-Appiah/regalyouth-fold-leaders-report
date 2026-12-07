@@ -11,6 +11,7 @@ import {
   AttendanceRecord,
   ExecResource,
   AdminStats,
+  UpdatePersonPayload,
 } from '@/lib/types';
 import {
   BarChart,
@@ -27,20 +28,14 @@ import {
   Pie,
 } from 'recharts';
 import {
-  LayoutDashboard,
   Calendar,
-  BarChart3,
-  Users,
   Flame,
   HelpCircle,
-  FileText,
-  ClipboardList,
   Shuffle,
   Plus,
   Trash2,
   Printer,
   Search,
-  CheckCircle,
   ExternalLink,
   TrendingUp,
   AlertTriangle,
@@ -49,11 +44,13 @@ import {
   UserPlus,
   UserMinus,
   Download,
-  Gift,
-  UserCheck,
+  Pencil,
 } from 'lucide-react';
+import { AdminNav, AdminTab, adminSection } from './AdminNav';
 import { ChristmasAdmin } from './ChristmasAdmin';
+import { EditPersonDialog, EditTarget } from './EditPersonDialog';
 import { MemberAttendance } from './MemberAttendance';
+import { personKey } from '@/lib/person';
 import { exportToCSV } from '@/lib/csv';
 
 interface AdminPortalProps {
@@ -70,13 +67,14 @@ interface AdminPortalProps {
   neonMode: 'neon' | 'in-memory' | 'checking';
   onAddLeader: (payload: { id: string; name: string }) => Promise<void>;
   onAddMember: (payload: { name: string; phone?: string; leaderId?: string }) => Promise<void>;
-  onAssignMember: (payload: { memberName: string; fromLeaderId?: string; toLeaderId?: string }) => Promise<void>;
-  onRemoveMember: (payload: { memberName: string; leaderId?: string }) => Promise<void>;
+  onUpdatePerson: (payload: UpdatePersonPayload) => Promise<void>;
+  onAssignMember: (payload: { personId: string; memberName: string; toLeaderId?: string }) => Promise<void>;
+  onRemoveMember: (payload: { personId: string; memberName: string }) => Promise<void>;
   onAddEvent: (payload: { name: string; type?: string; date: string }) => Promise<void>;
   onDeleteEvent: (eventId: string) => Promise<void>;
   onSetExecutive: (payload: { leaderId: string; isExecutive: boolean }) => Promise<void>;
   onSetFoldCoordinator: (payload: { leaderId: string; isFoldCoordinator: boolean }) => Promise<void>;
-  onPromoteToLeader: (payload: { memberName: string; fromLeaderId: string; newLeaderId: string }) => Promise<void>;
+  onPromoteToLeader: (payload: { personId: string; memberName: string; newLeaderId: string }) => Promise<void>;
   onDemoteLeader: (payload: { leaderId: string }) => Promise<void>;
   onAddResource: (payload: { title: string; url: string }) => Promise<void>;
   onDeleteResource: (id: string) => Promise<void>;
@@ -97,6 +95,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   neonMode,
   onAddLeader,
   onAddMember,
+  onUpdatePerson,
   onAssignMember,
   onRemoveMember,
   onAddEvent,
@@ -109,21 +108,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onDeleteResource,
   onRefreshData,
 }) => {
-  const [activeTab, setActiveTab] = useState<
-    | 'overview'
-    | 'events'
-    | 'attendance'
-    | 'memberAttendance'
-    | 'performance'
-    | 'analytics'
-    | 'members'
-    | 'prayer'
-    | 'needsinfo'
-    | 'submissions'
-    | 'random'
-    | 'executives'
-    | 'christmas'
-  >('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
 
   // Form states
   const [newLeaderName, setNewLeaderName] = useState('');
@@ -150,8 +135,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [subSearch, setSubSearch] = useState('');
   const [expandedFolds, setExpandedFolds] = useState<Set<string>>(new Set());
 
+  const [editing, setEditing] = useState<EditTarget | null>(null);
+
   // Promote-to-leader form state (Members tab)
-  const [promoteTarget, setPromoteTarget] = useState<{ memberName: string; fromLeaderId: string } | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<{ personId: string; memberName: string } | null>(null);
   const [promoteNewId, setPromoteNewId] = useState('');
 
   // Youth Executives Tab (Super Admin only)
@@ -280,6 +267,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }, 80);
   };
 
+  const section = adminSection(activeTab);
+
   // Filtered members for directory
   const filteredMembersList = allMembersList.filter(
     item =>
@@ -289,63 +278,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   );
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-6">
-      {/* Admin Portal Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border)] pb-5 no-print">
-        <div>
-          <span className="badge badge-gold mb-1">Central Administration</span>
-          <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[var(--deep)]">
-            Ministry Command Center
-          </h2>
-          <p className="text-xs text-[var(--muted)]">
-            Manage fold leaders, membership directory, church events, and follow-up analytics
-          </p>
-        </div>
+    <div className="max-w-7xl mx-auto px-4 pb-6 lg:py-8 lg:flex lg:items-start lg:gap-8">
+      {editing && <EditPersonDialog person={editing} onSave={onUpdatePerson} onClose={() => setEditing(null)} />}
+      <AdminNav active={activeTab} isSuperAdmin={isSuperAdmin} onSelect={setActiveTab} />
 
+      <div className="flex-1 min-w-0 space-y-6 pt-4 lg:pt-0">
+      <div className="flex items-start justify-between gap-4 no-print">
+        <div>
+          <h2 className="sr-only lg:not-sr-only font-serif lg:text-2xl font-bold text-[var(--deep)]">{section.label}</h2>
+          <p className="text-sm text-[var(--muted)] lg:mt-1">{section.about}</p>
+        </div>
         <button
           onClick={() => window.print()}
-          className="btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 self-start sm:self-auto"
+          className="btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 flex-shrink-0"
         >
-          <Printer className="w-4 h-4 text-[var(--gold)]" />
-          <span>Print Performance Report</span>
+          <Printer className="w-4 h-4 text-[var(--gold)]" aria-hidden />
+          Print
         </button>
-      </div>
-
-      {/* Admin Navigation Tabs */}
-      <div className="flex border-b border-[var(--border)] bg-[#FAF5EB] rounded-xl p-1 gap-1 overflow-x-auto no-print">
-        {[
-          { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-          { id: 'events', label: 'Events', icon: Calendar },
-          { id: 'attendance', label: 'Attendance', icon: ClipboardList },
-          { id: 'memberAttendance', label: 'Member Attendance', icon: UserCheck },
-          { id: 'performance', label: 'Leader Performance', icon: BarChart3 },
-          { id: 'analytics', label: 'Follow-Up Impact', icon: TrendingUp },
-          { id: 'members', label: 'Members Directory', icon: Users },
-          { id: 'prayer', label: 'Prayer Wall', icon: Flame },
-          { id: 'needsinfo', label: 'Needs Info', icon: HelpCircle },
-          { id: 'submissions', label: 'Submissions Audit', icon: FileText },
-          { id: 'random', label: 'Random Picker', icon: Shuffle },
-          // Only the Super Admin (hardcoded flag, not a passcode session) can designate
-          // Fold Coordinators/Executives and curate the resource catalogue.
-          ...(isSuperAdmin ? [{ id: 'executives', label: 'Youth Executives', icon: Crown }, { id: 'christmas', label: 'Christmas Gifts', icon: Gift }] : []),
-        ].map(tab => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-all ${
-                isActive
-                  ? 'bg-[var(--deep)] text-[var(--gold-light)] shadow-sm'
-                  : 'text-[var(--text2)] hover:bg-[var(--gold-pale)]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
       </div>
 
       {/* ── TAB 1: OVERVIEW ── */}
@@ -468,8 +417,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       </div>
                       <div className="text-[11px] text-[var(--muted)] mt-1">
                         Fold size: <strong className="text-[var(--deep)]">{l.members.length}</strong> youth
+                        {l.phone && <> · <span className="tnum">{l.phone}</span></>}
                       </div>
                     </div>
+                    <button
+                      onClick={() => setEditing(l)}
+                      className="p-1.5 text-[var(--deep)] hover:bg-[var(--gold-pale)] rounded-lg transition-colors"
+                      title="Edit details"
+                      aria-label={`Edit ${l.name}`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -765,8 +723,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         const fuCount = relevantSubs.filter(s => s.type === 'followup').length;
                         const visCount = relevantSubs.filter(s => s.type === 'visitation').length;
                         const total = fuCount + visCount;
-                        const reportedNames = new Set(relevantSubs.map(s => s.memberName.trim().toLowerCase()));
-                        const uniqueCount = leader.members.filter(m => reportedNames.has(m.name.trim().toLowerCase())).length;
+                        const reportedKeys = new Set(relevantSubs.map(personKey));
+                        const uniqueCount = leader.members.filter(m => reportedKeys.has(personKey(m))).length;
                         const rate = foldSize > 0 ? Math.round((uniqueCount / foldSize) * 100) : null;
                         return { leader, foldSize, fuCount, visCount, total, uniqueCount, rate };
                       })
@@ -849,8 +807,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 const fuCount = relevantSubs.filter(s => s.type === 'followup').length;
                 const visCount = relevantSubs.filter(s => s.type === 'visitation').length;
                 const total = fuCount + visCount;
-                const reportedNames = new Set(relevantSubs.map(s => s.memberName.trim().toLowerCase()));
-                const uniqueCount = leader.members.filter(m => reportedNames.has(m.name.trim().toLowerCase())).length;
+                const reportedKeys = new Set(relevantSubs.map(personKey));
+                const uniqueCount = leader.members.filter(m => reportedKeys.has(personKey(m))).length;
                 const rate = foldSize > 0 ? Math.round((uniqueCount / foldSize) * 100) : null;
                 return { leader, foldSize, fuCount, visCount, total, uniqueCount, rate };
               })
@@ -945,14 +903,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         const memberStats: MemberStat[] = [];
         leaders.forEach(leader => {
           (leader.members || []).forEach(member => {
-            const key = member.name.trim().toLowerCase();
+            const key = personKey(member);
             const contactSubs = submissions.filter(
-              s => s.leaderId === leader.id && s.memberName.trim().toLowerCase() === key
+              s => s.leaderId === leader.id && personKey(s) === key
             );
             const contactedPeriods = new Set(contactSubs.map(s => s.period)).size;
 
             const records = attendance.filter(
-              a => !a.isLeader && a.leaderId === leader.id && a.memberName.trim().toLowerCase() === key
+              a => !a.isLeader && a.leaderId === leader.id && personKey(a) === key
             );
             const present = records.filter(a => a.present).length;
 
@@ -1540,6 +1498,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <tr>
                     <th className="p-3 font-semibold">Member Name</th>
                     <th className="p-3 font-semibold">Phone</th>
+                    <th className="p-3 font-semibold">Birthday</th>
                     <th className="p-3 font-semibold">Assigned Fold</th>
                     {isSuperAdmin && <th className="p-3 font-semibold">Reassign Fold</th>}
                     <th className="p-3 font-semibold text-right">Actions</th>
@@ -1547,17 +1506,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </thead>
                 <tbody className="divide-y divide-[var(--border-light)]">
                   {filteredMembersList.map((item, idx) => (
-                    // Two different people can share a name within the same fold (or both
-                    // unassigned) -- the real data has this. idx disambiguates React's
-                    // rendering identity only; name is still what every action keys on,
-                    // matching the backend, which has no per-member unique id.
-                    <tr key={`${item.leaderId}-${item.member.name}-${idx}`} className="hover:bg-[var(--gold-pale)]/30">
+                    <tr key={item.member.personId || idx} className="hover:bg-[var(--gold-pale)]/30">
                       <td className="p-3 font-semibold text-[var(--deep)]">
                         {item.member.name}
                       </td>
                       <td className="p-3 text-[var(--muted)] font-mono">
                         {item.member.phone || '—'}
                       </td>
+                      <td className="p-3 text-[var(--muted)] whitespace-nowrap">{item.member.birthday || '—'}</td>
                       <td className="p-3">
                         <span className={`badge ${item.leaderId ? 'badge-gold' : 'badge-pending'}`}>
                           {item.leaderName}
@@ -1569,8 +1525,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             value={item.leaderId}
                             onChange={e => {
                               onAssignMember({
+                                personId: item.member.personId || '',
                                 memberName: item.member.name,
-                                fromLeaderId: item.leaderId,
                                 toLeaderId: e.target.value,
                               });
                             }}
@@ -1587,9 +1543,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       )}
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => setEditing(item.member)}
+                            className="p-1.5 text-[var(--deep)] hover:bg-[var(--gold-pale)] rounded-lg transition-colors"
+                            title="Edit details"
+                            aria-label={`Edit ${item.member.name}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
                           {isSuperAdmin && (
                             <button
-                              onClick={() => { setPromoteTarget({ memberName: item.member.name, fromLeaderId: item.leaderId }); setPromoteNewId(''); }}
+                              onClick={() => { setPromoteTarget({ personId: item.member.personId || '', memberName: item.member.name }); setPromoteNewId(''); }}
                               className="p-1.5 text-[var(--deep)] hover:bg-[var(--gold-pale)] rounded-lg transition-colors"
                               title="Promote to Fold Leader"
                             >
@@ -1597,7 +1561,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             </button>
                           )}
                           <button
-                            onClick={() => onRemoveMember({ memberName: item.member.name, leaderId: item.leaderId })}
+                            onClick={() => onRemoveMember({ personId: item.member.personId || '', memberName: item.member.name })}
                             className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                             title="Remove Member"
                           >
@@ -1741,7 +1705,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           const out: { name: string; subs: Submission[] }[] = [];
           const idx = new Map<string, number>();
           subs.forEach(sub => {
-            const key = sub.memberName.trim().toLowerCase();
+            const key = personKey(sub);
             if (!idx.has(key)) {
               idx.set(key, out.length);
               out.push({ name: sub.memberName, subs: [] });
@@ -2071,7 +2035,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           )}
         </div>
       )}
-
+      </div>
     </div>
   );
 };

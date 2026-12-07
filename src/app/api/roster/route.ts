@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRoster, addLeader, addMember, assignMember, removeMember, setLeaderExecutive, setLeaderFoldCoordinator, promoteToLeader, demoteLeaderToMember } from '@/lib/db';
+import { getRoster, addLeader, addMember, updatePerson, assignMember, removeMember, setLeaderExecutive, setLeaderFoldCoordinator, promoteToLeader, demoteLeaderToMember } from '@/lib/db';
 
 export async function GET() {
   try {
@@ -21,6 +21,10 @@ export async function POST(req: NextRequest) {
     }
     if (action === 'addMember') {
       const res = await addMember(body);
+      return NextResponse.json(res);
+    }
+    if (action === 'updatePerson') {
+      const res = await updatePerson(body);
       return NextResponse.json(res);
     }
     if (action === 'assignMember') {

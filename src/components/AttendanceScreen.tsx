@@ -12,14 +12,12 @@ import {
 } from 'lucide-react';
 
 interface AttendanceMember {
+  personId?: string;
   name: string;
   phone: string;
   leaderId: string;
   leaderName: string;
   isLeader?: boolean;
-  // Two different people can share a name within the same fold (or both unassigned) --
-  // this disambiguates React's rendering identity only. Attendance state and record
-  // matching still key by name, same as the backend, which has no per-member id.
   idx: number;
 }
 
@@ -38,14 +36,15 @@ interface AttendanceScreenProps {
     eventName: string;
     leaderId: string;
     leaderName: string;
-    attendance: { memberName: string; present: boolean; isLeader?: boolean }[];
+    attendance: { personId?: string; memberName: string; present: boolean; isLeader?: boolean }[];
   }[]) => Promise<void>;
   fetchEventAttendance: (eventId: string, leaderId?: string) => Promise<any[]>;
 }
 
-const keyFor = (leaderId: string, name: string, isLeader?: boolean) =>
-  `${leaderId}::${isLeader ? 'leader:' : ''}${name.trim().toLowerCase()}`;
-const keyOf = (m: AttendanceMember) => keyFor(m.leaderId, m.name, m.isLeader);
+// By person ID, so a mark follows someone who changed fold; name + fold only for people without an ID.
+const keyFor = (personId: string | undefined, leaderId: string, name: string, isLeader?: boolean) =>
+  personId || `${leaderId}::${isLeader ? 'leader:' : ''}${name.trim().toLowerCase()}`;
+const keyOf = (m: AttendanceMember) => keyFor(m.personId, m.leaderId, m.name, m.isLeader);
 
 export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   mode,
@@ -71,8 +70,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const members: AttendanceMember[] = useMemo(() => {
     if (mode === 'fold' && currentLeader) {
       return [
-        { name: currentLeader.name, phone: '', leaderId: currentLeader.id, leaderName: currentLeader.name, isLeader: true, idx: -1 },
+        { personId: currentLeader.personId, name: currentLeader.name, phone: '', leaderId: currentLeader.id, leaderName: currentLeader.name, isLeader: true, idx: -1 },
         ...(currentLeader.members || []).map((m, idx) => ({
+          personId: m.personId,
           name: m.name,
           phone: m.phone,
           leaderId: currentLeader.id,
@@ -84,10 +84,11 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     if (mode === 'all') {
       let idx = 0;
       const fromLeaders = (leaders || []).flatMap(l => [
-        { name: l.name, phone: '', leaderId: l.id, leaderName: l.name, isLeader: true, idx: idx++ },
-        ...(l.members || []).map(m => ({ name: m.name, phone: m.phone, leaderId: l.id, leaderName: l.name, idx: idx++ })),
+        { personId: l.personId, name: l.name, phone: '', leaderId: l.id, leaderName: l.name, isLeader: true, idx: idx++ },
+        ...(l.members || []).map(m => ({ personId: m.personId, name: m.name, phone: m.phone, leaderId: l.id, leaderName: l.name, idx: idx++ })),
       ]);
       const fromUnassigned = (unassigned || []).map(m => ({
+        personId: m.personId,
         name: m.name,
         phone: m.phone,
         leaderId: '',
@@ -116,7 +117,8 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         records.forEach((r: any) => {
           const name = r.memberName || r.membername;
           if (!name) return;
-          initial[keyFor(r.leaderId ?? '', name, r.isLeader === true)] = r.present === true || r.present === 'true';
+          const k = keyFor(r.personId, r.leaderId ?? '', name, r.isLeader === true);
+          initial[k] = initial[k] || r.present === true || r.present === 'true';
         });
         setAttendanceState(initial);
       })
@@ -191,10 +193,11 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     setSaving(true);
     try {
       // The API/db scope clearing+inserts by {eventId, leaderId}, so send one payload per fold.
-      const byLeader = new Map<string, { leaderName: string; records: { memberName: string; present: boolean; isLeader?: boolean }[] }>();
+      const byLeader = new Map<string, { leaderName: string; records: { personId?: string; memberName: string; present: boolean; isLeader?: boolean }[] }>();
       members.forEach(m => {
         if (!byLeader.has(m.leaderId)) byLeader.set(m.leaderId, { leaderName: m.leaderName, records: [] });
         byLeader.get(m.leaderId)!.records.push({
+          personId: m.personId,
           memberName: m.name,
           present: !!attendanceState[keyOf(m)],
           isLeader: m.isLeader,

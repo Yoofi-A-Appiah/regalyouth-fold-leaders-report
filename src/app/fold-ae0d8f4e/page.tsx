@@ -11,7 +11,9 @@ import {
   AdminStats,
   AttendanceRecord,
   ExecResource,
+  UpdatePersonPayload,
 } from '@/lib/types';
+import { personKey } from '@/lib/person';
 import { currentPeriodKey } from '@/lib/period';
 import { Header } from '@/components/Header';
 import { LoginScreen } from '@/components/LoginScreen';
@@ -233,7 +235,7 @@ export default function Home() {
           p =>
             !(
               p.leaderId === payload.leaderId &&
-              p.memberName.toLowerCase() === payload.memberName.toLowerCase()
+              personKey(p) === personKey(payload)
             )
         ),
       ]);
@@ -245,7 +247,7 @@ export default function Home() {
   };
 
   // Remove Prayer Request
-  const handleRemovePrayerRequest = async (memberName: string) => {
+  const handleRemovePrayerRequest = async (member: Member) => {
     if (!currentLeader) return;
     try {
       const res = await fetch('/api/prayer', {
@@ -254,7 +256,8 @@ export default function Home() {
         body: JSON.stringify({
           action: 'removePrayerRequest',
           leaderId: currentLeader.id,
-          memberName,
+          personId: member.personId,
+          memberName: member.name,
         }),
       });
       const data = await res.json();
@@ -265,7 +268,7 @@ export default function Home() {
           p =>
             !(
               p.leaderId === currentLeader.id &&
-              p.memberName.toLowerCase() === memberName.toLowerCase()
+              personKey(p) === personKey(member)
             )
         )
       );
@@ -293,7 +296,7 @@ export default function Home() {
           n =>
             !(
               n.leaderId === payload.leaderId &&
-              n.memberName.toLowerCase() === payload.memberName.toLowerCase()
+              personKey(n) === personKey(payload)
             )
         ),
       ]);
@@ -305,7 +308,7 @@ export default function Home() {
   };
 
   // Remove Needs Info
-  const handleRemoveNeedsInfo = async (memberName: string) => {
+  const handleRemoveNeedsInfo = async (member: Member) => {
     if (!currentLeader) return;
     try {
       const res = await fetch('/api/needs-info', {
@@ -314,7 +317,8 @@ export default function Home() {
         body: JSON.stringify({
           action: 'removeNeedsInfo',
           leaderId: currentLeader.id,
-          memberName,
+          personId: member.personId,
+          memberName: member.name,
         }),
       });
       const data = await res.json();
@@ -325,7 +329,7 @@ export default function Home() {
           n =>
             !(
               n.leaderId === currentLeader.id &&
-              n.memberName.toLowerCase() === memberName.toLowerCase()
+              personKey(n) === personKey(member)
             )
         )
       );
@@ -406,7 +410,24 @@ export default function Home() {
     }
   };
 
-  const handleAssignMember = async (payload: { memberName: string; fromLeaderId?: string; toLeaderId?: string }) => {
+  const handleUpdatePerson = async (payload: UpdatePersonPayload) => {
+    try {
+      const res = await fetch('/api/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'updatePerson', ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save details');
+      showToast(`${payload.name}'s details saved`, 'success');
+      loadAllData();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to save details', 'error');
+      throw err;
+    }
+  };
+
+  const handleAssignMember = async (payload: { personId: string; memberName: string; toLeaderId?: string }) => {
     try {
       const res = await fetch('/api/roster', {
         method: 'POST',
@@ -423,7 +444,7 @@ export default function Home() {
     }
   };
 
-  const handleRemoveMember = async (payload: { memberName: string; leaderId?: string }) => {
+  const handleRemoveMember = async (payload: { personId: string; memberName: string }) => {
     if (!confirm(`Are you sure you want to remove ${payload.memberName}?`)) return;
     try {
       const res = await fetch('/api/roster', {
@@ -493,7 +514,7 @@ export default function Home() {
     }
   };
 
-  const handlePromoteToLeader = async (payload: { memberName: string; fromLeaderId: string; newLeaderId: string }) => {
+  const handlePromoteToLeader = async (payload: { personId: string; memberName: string; newLeaderId: string }) => {
     try {
       const res = await fetch('/api/roster', {
         method: 'POST',
@@ -667,6 +688,7 @@ export default function Home() {
             neonMode={neonMode}
             onAddLeader={handleAddLeader}
             onAddMember={handleAddMember}
+            onUpdatePerson={handleUpdatePerson}
             onAssignMember={handleAssignMember}
             onRemoveMember={handleRemoveMember}
             onAddEvent={handleAddEvent}

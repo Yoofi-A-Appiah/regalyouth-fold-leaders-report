@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { Search, Download, X, UserCheck, TrendingUp, UserPlus, PhoneCall } from 'lucide-react';
 import { Leader, Member, EventItem, AttendanceRecord, Submission } from '@/lib/types';
+import { personKey } from '@/lib/person';
 import { exportToCSV } from '@/lib/csv';
 
 interface Props {
@@ -12,14 +13,15 @@ interface Props {
   events: EventItem[];
   attendance: AttendanceRecord[];
   submissions: Submission[];
-  onAssignMember?: (payload: { memberName: string; fromLeaderId?: string; toLeaderId?: string }) => Promise<void>;
+  onAssignMember?: (payload: { personId: string; memberName: string; toLeaderId?: string }) => Promise<void>;
   /** Fold leader view: only this fold's people, no unassigned list or fold filters. */
   foldOnly?: boolean;
 }
 
 type HistoryItem = { eventId: string; eventName: string; date: string; present: boolean; markedBy: string };
 type Person = {
-  key: string;
+  key: string; // personKey
+  personId: string;
   name: string;
   foldId: string; // '' = unassigned, '-' = not on roster
   foldName: string;
@@ -37,9 +39,6 @@ type Person = {
   needsFollowUp: boolean; // missed 2+ in a row and nobody has followed up since the streak began
 };
 
-// ponytail: people are matched by name (case-insensitive), so history follows them across fold
-// reassignments; two different people with the exact same name will be merged.
-const keyOf = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
 const day = (iso?: string | null) => (iso ? iso.slice(0, 10) : '');
 const contactDate = (s: Submission) => s.date || s.submittedAt;
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -62,21 +61,21 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
 
   const people = useMemo(() => {
     const map = new Map<string, Person>();
-    const add = (name: string, foldId: string, foldName: string, isLeader: boolean) => {
-      const k = keyOf(name);
+    const add = (who: { personId?: string; name: string }, foldId: string, foldName: string, isLeader: boolean) => {
+      const k = personKey(who);
       if (!k || map.has(k)) return;
-      map.set(k, { key: k, name: name.trim(), foldId, foldName, isLeader, present: 0, marked: 0, rate: null, lastAttended: null, missedInARow: 0, history: [], contacts: [], lastContact: null, afterContactTested: 0, afterContactReturned: 0, needsFollowUp: false });
+      map.set(k, { key: k, personId: who.personId || '', name: who.name.trim(), foldId, foldName, isLeader, present: 0, marked: 0, rate: null, lastAttended: null, missedInARow: 0, history: [], contacts: [], lastContact: null, afterContactTested: 0, afterContactReturned: 0, needsFollowUp: false });
     };
     leaders.forEach(l => {
-      add(l.name, l.id, l.name, true);
-      l.members.forEach(m => add(m.name, l.id, l.name, false));
+      add(l, l.id, l.name, true);
+      l.members.forEach(m => add(m, l.id, l.name, false));
     });
-    unassigned.forEach(m => add(m.name, '', 'Unassigned', false));
-    // People marked at events but no longer on the roster (removed / renamed) still have history.
-    if (!foldOnly) attendance.forEach(a => add(a.memberName, '-', 'Not on roster', !!a.isLeader));
+    unassigned.forEach(m => add(m, '', 'Unassigned', false));
+    // People marked at events but no longer on the roster (removed) still have history.
+    if (!foldOnly) attendance.forEach(a => add({ personId: a.personId, name: a.memberName }, '-', 'Not on roster', !!a.isLeader));
 
     attendance.forEach(a => {
-      const p = map.get(keyOf(a.memberName));
+      const p = map.get(personKey(a));
       if (!p) return;
       const ev = eventById.get(a.eventId);
       p.history.push({
@@ -88,7 +87,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
       });
     });
 
-    submissions.forEach(sub => map.get(keyOf(sub.memberName))?.contacts.push(sub));
+    submissions.forEach(sub => map.get(personKey(sub))?.contacts.push(sub));
 
     map.forEach(p => {
       // One entry per event (a person could be marked by two folds; any "present" wins).
@@ -144,8 +143,8 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
   }, [people]);
 
   const shown = useMemo(() => {
-    const q = keyOf(search);
-    const list = people.filter(p => (fold === 'ALL' || p.foldId === fold) && (!q || p.key.includes(q)) && (!onlyNeeds || p.needsFollowUp));
+    const q = search.trim().toLowerCase();
+    const list = people.filter(p => (fold === 'ALL' || p.foldId === fold) && (!q || p.name.toLowerCase().includes(q)) && (!onlyNeeds || p.needsFollowUp));
     const rate = (p: Person) => p.rate ?? -1;
     return list.sort((a, b) =>
       sort === 'needs' ? Number(b.needsFollowUp) - Number(a.needsFollowUp) || b.missedInARow - a.missedInARow
@@ -168,7 +167,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
     return [...events]
       .sort((a, b) => a.date.localeCompare(b.date))
       .map(ev => {
-        const recs = attendance.filter(a => a.eventId === ev.id && (foldOnly ? names.has(keyOf(a.memberName)) : inFold(a)));
+        const recs = attendance.filter(a => a.eventId === ev.id && (foldOnly ? names.has(personKey(a)) : inFold(a)));
         return { label: `${fmt(ev.date)}`, name: ev.name, Present: recs.filter(a => a.present).length, Absent: recs.filter(a => !a.present).length, marked: recs.length };
       })
       .filter(d => d.marked > 0);
@@ -207,7 +206,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
     if (!to || !onAssignMember) return;
     setAssigning(p.key);
     try {
-      await onAssignMember({ memberName: p.name, toLeaderId: to });
+      await onAssignMember({ personId: p.personId, memberName: p.name, toLeaderId: to });
     } finally {
       setAssigning(null);
     }
@@ -423,7 +422,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
 
       {/* ── Person history ── */}
       {person && (
-        <div ref={historyRef} className="regal-card p-5 space-y-4 border-2 border-[var(--gold)] scroll-mt-4" aria-live="polite">
+        <div ref={historyRef} className="regal-card p-5 space-y-4 border-2 border-[var(--gold)] scroll-mt-36 lg:scroll-mt-20" aria-live="polite">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="font-serif text-lg font-bold text-[var(--deep)]">{person.name}</h3>

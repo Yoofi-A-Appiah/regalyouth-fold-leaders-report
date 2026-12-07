@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Leader, Member, Submission, PrayerRequest, NeedsInfoItem } from '@/lib/types';
+import { personKey } from '@/lib/person';
 import {
   Calendar,
   CheckCircle,
@@ -53,12 +54,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     s => s.period === periodKey && s.leaderId === currentLeader.id
   );
 
-  const reportedMemberNames = new Set(
-    periodSubs.map(s => s.memberName.trim().toLowerCase())
+  const reportedKeys = new Set(
+    periodSubs.map(s => personKey(s))
   );
 
   const completedCount = members.filter(m =>
-    reportedMemberNames.has(m.name.trim().toLowerCase())
+    reportedKeys.has(personKey(m))
   ).length;
 
   const percentComplete =
@@ -66,23 +67,23 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   // Helper to check member statuses
   const getMemberStatus = (member: Member) => {
-    const memName = member.name.trim().toLowerCase();
+    const key = personKey(member);
     const hasFollowUp = periodSubs.some(
-      s => s.type === 'followup' && s.memberName.trim().toLowerCase() === memName
+      s => s.type === 'followup' && personKey(s) === key
     );
     const hasVisitation = periodSubs.some(
-      s => s.type === 'visitation' && s.memberName.trim().toLowerCase() === memName
+      s => s.type === 'visitation' && personKey(s) === key
     );
     const onPrayer = prayerList.some(
       p =>
         p.leaderId === currentLeader.id &&
-        p.memberName.trim().toLowerCase() === memName &&
+        personKey(p) === key &&
         (p.active === true || p.active === 'true')
     );
     const needsInfo = needsInfoList.some(
       n =>
         n.leaderId === currentLeader.id &&
-        n.memberName.trim().toLowerCase() === memName &&
+        personKey(n) === key &&
         (n.active === true || n.active === 'true')
     );
 

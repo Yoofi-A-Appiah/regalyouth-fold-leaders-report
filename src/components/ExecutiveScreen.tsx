@@ -55,7 +55,7 @@ export const ExecutiveScreen: React.FC<ExecutiveScreenProps> = ({ resources }) =
       {resources.length === 0 ? (
         <div className="regal-card p-10 text-center">
           <p className="text-sm text-[var(--muted)]">
-            No resources yet. Ask an admin to add a Google Doc or Sheet from the Youth Executives tab.
+            No resources yet. Ask an admin to add a Google Doc or Sheet from Roles &amp; executives in the admin menu.
           </p>
         </div>
       ) : (

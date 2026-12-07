@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Leader, Member, Submission, PrayerRequest, NeedsInfoItem } from '@/lib/types';
+import { personKey } from '@/lib/person';
 import {
   X,
   Phone,
@@ -27,9 +28,9 @@ interface MemberReportModalProps {
   onClose: () => void;
   onSubmitReport: (payload: any) => Promise<void>;
   onAddPrayerRequest: (payload: any) => Promise<void>;
-  onRemovePrayerRequest: (memberName: string) => Promise<void>;
+  onRemovePrayerRequest: (member: Member) => Promise<void>;
   onAddNeedsInfo: (payload: any) => Promise<void>;
-  onRemoveNeedsInfo: (memberName: string) => Promise<void>;
+  onRemoveNeedsInfo: (member: Member) => Promise<void>;
 }
 
 export const MemberReportModal: React.FC<MemberReportModalProps> = ({
@@ -73,24 +74,24 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
   const [needsInfoReason, setNeedsInfoReason] = useState('');
 
   // Check if member currently has active prayer item or needs info
-  const memName = member.name.trim().toLowerCase();
+  const key = personKey(member);
   const activePrayer = prayerList.find(
     p =>
       p.leaderId === currentLeader.id &&
-      p.memberName.trim().toLowerCase() === memName &&
+      personKey(p) === key &&
       (p.active === true || p.active === 'true')
   );
 
   const activeNeedsInfo = needsInfoList.find(
     n =>
       n.leaderId === currentLeader.id &&
-      n.memberName.trim().toLowerCase() === memName &&
+      personKey(n) === key &&
       (n.active === true || n.active === 'true')
   );
 
   // Member history submissions
   const memberHistory = allSubmissions.filter(
-    s => s.memberName.trim().toLowerCase() === memName
+    s => personKey(s) === key
   );
 
   // Submit Follow-Up
@@ -102,7 +103,7 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
         type: 'followup',
         leaderId: currentLeader.id,
         leaderName: currentLeader.name,
-        memberId: member.id ? String(member.id) : '',
+        personId: member.personId,
         memberName: member.name,
         memberPhone: member.phone,
         period: periodKey,
@@ -128,7 +129,7 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
         type: 'visitation',
         leaderId: currentLeader.id,
         leaderName: currentLeader.name,
-        memberId: member.id ? String(member.id) : '',
+        personId: member.personId,
         memberName: member.name,
         memberPhone: member.phone,
         period: periodKey,
@@ -154,6 +155,7 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
       await onAddPrayerRequest({
         leaderId: currentLeader.id,
         leaderName: currentLeader.name,
+        personId: member.personId,
         memberName: member.name,
         memberPhone: member.phone,
         reason: prayerReason.trim(),
@@ -174,6 +176,7 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
       await onAddNeedsInfo({
         leaderId: currentLeader.id,
         leaderName: currentLeader.name,
+        personId: member.personId,
         memberName: member.name,
         memberPhone: member.phone,
         reason: needsInfoReason.trim(),
@@ -529,7 +532,7 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
                       onClick={async () => {
                         setLoading(true);
                         try {
-                          await onRemovePrayerRequest(member.name);
+                          await onRemovePrayerRequest(member);
                         } finally {
                           setLoading(false);
                         }
@@ -598,7 +601,7 @@ export const MemberReportModal: React.FC<MemberReportModalProps> = ({
                       onClick={async () => {
                         setLoading(true);
                         try {
-                          await onRemoveNeedsInfo(member.name);
+                          await onRemoveNeedsInfo(member);
                         } finally {
                           setLoading(false);
                         }

@@ -45,3 +45,6 @@ scripts/import-data.json
 next-env.d.ts
 .vscode
 .claude
+
+# person-ids.mjs backups (personal data)
+/backup-before-person-ids-*.json
