@@ -128,10 +128,6 @@ export async function register(body: { name?: string; gender?: string; phone?: s
 
 // ──────────────── admin ────────────────
 
-export function isAdminKey(key: unknown): boolean {
-  return typeof key === 'string' && key === (process.env.CHRISTMAS_ADMIN_KEY || 'regalsuperadmin2026');
-}
-
 export async function startCountdown() {
   const { config } = await cols();
   const endsAt = new Date(Date.now() + DAY_MS).toISOString();

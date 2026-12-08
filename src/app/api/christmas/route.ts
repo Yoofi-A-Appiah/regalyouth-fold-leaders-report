@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse, requireAccess } from '@/lib/auth';
 import {
   getState,
   register,
-  isAdminKey,
   startCountdown,
   addTime,
   reopen,
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     if (body.action === 'register') return NextResponse.json(await register(body));
     if (body.action === 'lookup') return NextResponse.json(await findPartner(body.token));
 
-    if (!isAdminKey(body.key)) return NextResponse.json({ error: 'Invalid admin passcode' }, { status: 401 });
+    await requireAccess('superAdmin');
     switch (body.action) {
       case 'list': return NextResponse.json(await listParticipants());
       case 'start': return NextResponse.json(await startCountdown());
@@ -44,6 +44,6 @@ export async function POST(req: NextRequest) {
       default: return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
     }
   } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Request failed' }, { status: 400 });
+    return errorResponse(error, 'Request failed', 400);
   }
 }

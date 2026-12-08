@@ -279,7 +279,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 pb-6 lg:py-8 lg:flex lg:items-start lg:gap-8">
-      {editing && <EditPersonDialog person={editing} onSave={onUpdatePerson} onClose={() => setEditing(null)} />}
+      {editing && <EditPersonDialog person={editing} showEmail={isSuperAdmin && 'members' in editing} onSave={onUpdatePerson} onClose={() => setEditing(null)} />}
       <AdminNav active={activeTab} isSuperAdmin={isSuperAdmin} onSelect={setActiveTab} />
 
       <div className="flex-1 min-w-0 space-y-6 pt-4 lg:pt-0">
@@ -419,6 +419,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         Fold size: <strong className="text-[var(--deep)]">{l.members.length}</strong> youth
                         {l.phone && <> · <span className="tnum">{l.phone}</span></>}
                       </div>
+                      {isSuperAdmin && (
+                        <div className={`text-[11px] mt-0.5 break-all ${l.email ? 'text-[var(--muted)]' : 'text-[var(--error)]'}`}>
+                          {l.email || 'No Google email, cannot sign in'}
+                        </div>
+                      )}
                     </div>
                     <button
                       onClick={() => setEditing(l)}

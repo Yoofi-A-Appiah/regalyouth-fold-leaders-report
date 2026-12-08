@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PersonDetails, UpdatePersonPayload } from '@/lib/types';
 
-export type EditTarget = PersonDetails & { personId?: string; name: string };
+export type EditTarget = PersonDetails & { personId?: string; name: string; email?: string };
 
 const FIELDS: { key: keyof PersonDetails; label: string; type?: string }[] = [
   { key: 'phone', label: 'Phone number', type: 'tel' },
@@ -14,8 +14,9 @@ const FIELDS: { key: keyof PersonDetails; label: string; type?: string }[] = [
   { key: 'emergencyContact', label: 'Parent or emergency contact' },
 ];
 
-export function EditPersonDialog({ person, onSave, onClose }: {
+export function EditPersonDialog({ person, showEmail, onSave, onClose }: {
   person: EditTarget;
+  showEmail: boolean;
   onSave: (payload: UpdatePersonPayload) => Promise<void>;
   onClose: () => void;
 }) {
@@ -27,10 +28,10 @@ export function EditPersonDialog({ person, onSave, onClose }: {
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const { name, ...details } = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const { name, email, ...details } = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     setSaving(true);
     try {
-      await onSave({ personId: person.personId || '', name, details });
+      await onSave({ personId: person.personId || '', name, details, email });
       onClose();
     } catch {
       setSaving(false); // the page already shows the error; keep what was typed
@@ -51,6 +52,12 @@ export function EditPersonDialog({ person, onSave, onClose }: {
             <span className="block mb-1">Full name</span>
             <input name="name" required maxLength={80} defaultValue={person.name} className="regal-input text-sm" />
           </label>
+          {showEmail && (
+            <label className="block text-xs font-semibold text-[var(--deep)] sm:col-span-2">
+              <span className="block mb-1">Google email (they sign in with this)</span>
+              <input name="email" type="email" maxLength={200} defaultValue={person.email || ''} className="regal-input text-sm" />
+            </label>
+          )}
           {FIELDS.map(f => (
             <label key={f.key} className="block text-xs font-semibold text-[var(--deep)]">
               <span className="block mb-1">{f.label}</span>

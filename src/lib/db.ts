@@ -1,10 +1,9 @@
-"use server"
 import { randomUUID } from 'crypto';
 import { MongoClient, Db } from 'mongodb';
 import { Leader, Member, Submission, PrayerRequest, NeedsInfoItem, EventItem, AttendanceRecord, AdminStats, ExecResource, PersonDetails, UpdatePersonPayload } from './types';
 import { INITIAL_LEADERS, INITIAL_UNASSIGNED, INITIAL_EVENTS } from './seed-data';
 import { currentPeriodKey } from './period';
-import { personKey } from './person';
+import { emailKey, personKey } from './person';
 
 // In-Memory Fallback Store (active if MONGODB_URI is not set or has placeholders)
 const withId = <T extends object>(p: T) => ({ ...p, personId: randomUUID() as string });
@@ -148,6 +147,7 @@ export async function getRoster(): Promise<{ leaders: Leader[]; unassigned: Memb
     id: doc.id,
     ...pickPerson(doc),
     addedAt: doc.addedAt,
+    email: doc.email || '',
     isExecutive: !!doc.isExecutive,
     isSuperAdmin: !!doc.isSuperAdmin,
     isFoldCoordinator: !!doc.isFoldCoordinator,
@@ -308,11 +308,21 @@ export async function updatePerson(data: UpdatePersonPayload): Promise<{ ok: boo
 
   const set = { name, ...details };
   const db = await getDb();
+  // Only leaders sign in, so an email is only ever stored on a leader.
+  const leaderSet: typeof set & { email?: string } = { ...set };
+  if (data.email !== undefined) {
+    const email = String(data.email).trim().toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email');
+    const { leaders } = await getRoster();
+    const other = email && leaders.find(l => l.personId !== personId && emailKey(l.email) === emailKey(email));
+    if (other) throw new Error(`That email is already linked to ${other.name}`);
+    leaderSet.email = email;
+  }
   if (!db) {
     const leader = memStore.leaders.find(l => l.personId === personId);
     const person = leader ?? (await findMember(db, personId)).member;
     const oldName = person.name;
-    Object.assign(person, set);
+    Object.assign(person, leader ? leaderSet : set);
     for (const c of RECORD_COLLECTIONS) {
       for (const r of memStore[c]) {
         if (r.personId === personId) r.memberName = name;
@@ -323,7 +333,7 @@ export async function updatePerson(data: UpdatePersonPayload): Promise<{ ok: boo
   }
 
   await initDb();
-  const leader = await db.collection('leaders').findOneAndUpdate({ personId }, { $set: set }); // returns the old document
+  const leader = await db.collection('leaders').findOneAndUpdate({ personId }, { $set: leaderSet }); // returns the old document
   let oldName = leader?.name;
   if (!leader) {
     const { foldId, member } = await findMember(db, personId);

@@ -3,17 +3,15 @@
 import React from 'react';
 import Image from 'next/image';
 import { Leader } from '@/lib/types';
-import { LogOut, ShieldCheck, User } from 'lucide-react';
+import { LogOut, User } from 'lucide-react';
 
 interface HeaderProps {
   currentLeader: Leader | null;
-  isAdmin: boolean;
   onLogout: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   currentLeader,
-  isAdmin,
   onLogout,
 }) => {
   return (
@@ -42,21 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right controls */}
       <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-        {isAdmin ? (
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1 bg-[#2C1F0A] text-[var(--gold-light)] text-xs font-semibold px-2.5 py-1 rounded-full border border-[var(--gold)]/30">
-              <ShieldCheck className="w-3.5 h-3.5 text-[var(--gold)]" />
-              Administrator
-            </span>
-            <button
-              onClick={onLogout}
-              className="flex items-center gap-1.5 text-xs text-stone-300 hover:text-white bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-full border border-white/20 transition-all font-medium"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Exit Admin</span>
-            </button>
-          </div>
-        ) : currentLeader ? (
+        {currentLeader ? (
           <div className="flex items-center gap-2 sm:gap-3">
             <div className="flex items-center gap-1.5 bg-[#2C1F0A] text-[var(--gold-light)] text-xs font-medium px-3 py-1 rounded-full border border-[var(--gold)]/30">
               <User className="w-3.5 h-3.5 text-[var(--gold)]" />
@@ -70,10 +54,10 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onLogout}
               className="flex items-center gap-1 text-xs text-stone-300 hover:text-white bg-white/10 hover:bg-white/15 px-2.5 py-1.5 rounded-full border border-white/20 transition-all font-medium"
-              title="Switch Leader / Logout"
+              title="Sign out"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Switch</span>
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         ) : null}

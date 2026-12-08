@@ -6,11 +6,8 @@ import { Gift, Play, Shuffle, Send, Trash2, ExternalLink, RotateCcw, MessageCirc
 type Row = { id: string; name: string; gender: string; phone: string; group: number | null; giftTo: string | null; sms: string | null; inDatabase: boolean; waNumber: string; message: string | null };
 type State = { endsAt: string | null; status: 'idle' | 'open' | 'pairing' | 'paired'; count: number };
 
-// ponytail: same client-side passcode model as LoginScreen; move to a server session when the portal gets real auth.
-const KEY = 'regalsuperadmin2026';
-
 const post = async (body: object) => {
-  const res = await fetch('/api/christmas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: KEY, ...body }) });
+  const res = await fetch('/api/christmas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;

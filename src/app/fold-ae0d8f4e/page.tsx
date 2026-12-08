@@ -38,15 +38,14 @@ export default function Home() {
   const [stats, setStats] = useState<AdminStats | null>(null);
 
   const [currentLeader, setCurrentLeader] = useState<Leader | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [clientId, setClientId] = useState('');
   const [currentScreen, setCurrentScreen] = useState<'login' | 'dashboard' | 'members' | 'attendance' | 'executive' | 'admin'>('login');
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
 
-  // Admin access comes from either the shared passcode (isAdmin, no fold attached) or
-  // being a fold leader flagged as Fold Coordinator / Super Admin (keeps their own fold).
+  // These only decide what to show; the server enforces the same rules (lib/auth.ts).
   // Executives and the Super Admin can also mark attendance for every fold.
-  const canMarkAll = isAdmin || !!currentLeader?.isFoldCoordinator || !!currentLeader?.isSuperAdmin || !!currentLeader?.isExecutive;
-  const hasAdminAccess = isAdmin || !!currentLeader?.isFoldCoordinator || !!currentLeader?.isSuperAdmin;
+  const canMarkAll = !!currentLeader?.isFoldCoordinator || !!currentLeader?.isSuperAdmin || !!currentLeader?.isExecutive;
+  const hasAdminAccess = !!currentLeader?.isFoldCoordinator || !!currentLeader?.isSuperAdmin;
 
   const [neonMode, setNeonMode] = useState<'neon' | 'in-memory' | 'checking'>('checking');
   const [periodKey, setPeriodKey] = useState<string>('');
@@ -69,6 +68,19 @@ export default function Home() {
   // Check MongoDB connection and fetch data
   const loadAllData = useCallback(async () => {
     try {
+      // 0. Who is signed in
+      const authRes = await fetch('/api/auth', { cache: 'no-store' });
+      const auth = await authRes.json();
+      if (!authRes.ok) throw new Error(auth.error);
+      setCurrentLeader(auth.leader);
+      if (!auth.leader) {
+        setClientId(auth.clientId);
+        setSelectedMember(null);
+        setCurrentScreen('login');
+        return;
+      }
+      setCurrentScreen(s => (s === 'login' ? 'dashboard' : s));
+
       // 1. Setup / health check
       const setupRes = await fetch('/api/setup');
       const setupData = await setupRes.json();
@@ -114,11 +126,10 @@ export default function Home() {
 
       // 7. Fetch Admin Stats
       const statsRes = await fetch('/api/admin/stats');
-      const statsData = await statsRes.json();
-      setStats(statsData);
+      if (statsRes.ok) setStats(await statsRes.json());
     } catch (err: any) {
       console.error('Error loading data:', err);
-      showToast('Offline or initial load error. Using local cached data.', 'info');
+      showToast('Could not load the latest data. Check your connection and refresh.', 'error');
     } finally {
       setInitialLoading(false);
     }
@@ -128,68 +139,27 @@ export default function Home() {
   useEffect(() => {
     setPeriodKey(currentPeriodKey());
     loadAllData();
-
-    // Check saved session in localStorage
+    // Left over from before Google sign-in.
     try {
-      const savedLeader = localStorage.getItem('rym_current_leader');
-      if (savedLeader) {
-        const parsed = JSON.parse(savedLeader);
-        setCurrentLeader(parsed);
-        setCurrentScreen('dashboard');
-      }
-      const savedAdmin = localStorage.getItem('rym_is_admin');
-      if (savedAdmin === 'true') {
-        setIsAdmin(true);
-        setCurrentScreen('admin');
-      }
+      localStorage.removeItem('rym_current_leader');
+      localStorage.removeItem('rym_is_admin');
     } catch {}
   }, [loadAllData]);
 
-  // Keep currentLeader's member list in sync when leaders data changes
-  useEffect(() => {
-    if (currentLeader && leaders.length > 0) {
-      const refreshed = leaders.find(l => l.id === currentLeader.id);
-      if (refreshed) {
-        setCurrentLeader(refreshed);
-      }
-    }
-  }, [leaders, currentLeader?.id]);
-
-  // Login as Leader
-  const handleLoginLeader = (leader: Leader) => {
-    setCurrentLeader(leader);
-    setIsAdmin(false);
-    setCurrentScreen('dashboard');
-    try {
-      localStorage.setItem('rym_current_leader', JSON.stringify(leader));
-      localStorage.removeItem('rym_is_admin');
-    } catch {}
+  const handleSignedIn = (leader: Leader) => {
     showToast(`Welcome, ${leader.name}!`, 'success');
+    setInitialLoading(true);
+    loadAllData();
   };
 
-  // Login as Admin
-  const handleLoginAdmin = () => {
-    setIsAdmin(true);
-    setCurrentLeader(null);
-    setCurrentScreen('admin');
+  const handleLogout = async () => {
     try {
-      localStorage.setItem('rym_is_admin', 'true');
-      localStorage.removeItem('rym_current_leader');
-    } catch {}
-    showToast('Signed in as Administrator 🛡️', 'success');
-  };
-
-  // Logout / Switch
-  const handleLogout = () => {
-    setCurrentLeader(null);
-    setIsAdmin(false);
-    setCurrentScreen('login');
-    setSelectedMember(null);
-    try {
-      localStorage.removeItem('rym_current_leader');
-      localStorage.removeItem('rym_is_admin');
-    } catch {}
-    showToast('Signed out successfully', 'info');
+      const res = await fetch('/api/auth', { method: 'DELETE' });
+      if (!res.ok) throw new Error();
+      window.location.reload(); // drops everything loaded for this person
+    } catch {
+      showToast('Could not sign out. Check your connection and try again.', 'error');
+    }
   };
 
   // Submit Follow-Up or Visitation Report
@@ -608,7 +578,6 @@ export default function Home() {
       {/* Global Header */}
       <Header
         currentLeader={currentLeader}
-        isAdmin={isAdmin}
         onLogout={handleLogout}
       />
 
@@ -622,11 +591,7 @@ export default function Home() {
             </p>
           </div>
         ) : currentScreen === 'login' ? (
-          <LoginScreen
-            leaders={leaders}
-            onLoginLeader={handleLoginLeader}
-            onLoginAdmin={handleLoginAdmin}
-          />
+          <LoginScreen clientId={clientId} onSignedIn={handleSignedIn} />
         ) : currentScreen === 'dashboard' && currentLeader ? (
           <DashboardScreen
             currentLeader={currentLeader}
@@ -702,11 +667,7 @@ export default function Home() {
             onRefreshData={loadAllData}
           />
         ) : (
-          <LoginScreen
-            leaders={leaders}
-            onLoginLeader={handleLoginLeader}
-            onLoginAdmin={handleLoginAdmin}
-          />
+          <LoginScreen clientId={clientId} onSignedIn={handleSignedIn} />
         )}
       </main>
 

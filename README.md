@@ -65,6 +65,10 @@ The application automatically provisions and seeds the following PostgreSQL tabl
 
 ---
 
-## 🔄 Legacy Google Apps Script Compatibility
+## Sign-in
 
-The Next.js backend includes `/api/fold-report` which supports both `GET ?action=...` and `POST { action: ... }` identical to the legacy Google Apps Script backend (`getRoster`, `getSubmissions`, `getAdminStats`, `getPrayerList`, `addSubmission`, `addLeader`, `addMember`, etc.).
+Leaders sign in with Google. There is no sign-up: only emails the Super Admin has linked to a leader (Admin > Overview > pencil) get in. Required environment variables:
+
+- `GOOGLE_CLIENT_ID`: OAuth web client ID, with the site's URL (and `http://localhost:3000` for development) as an authorized JavaScript origin. No client secret is needed.
+- `SESSION_SECRET`: at least 32 random characters (`openssl rand -hex 32`). Changing it signs everyone out.
+- `SUPER_ADMIN_EMAIL`: always signs in as the leader flagged `isSuperAdmin`.

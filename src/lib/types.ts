@@ -11,6 +11,7 @@ export interface UpdatePersonPayload {
   personId: string;
   name: string;
   details: PersonDetails;
+  email?: string; // leaders only, Super Admin only
 }
 
 export interface Member extends PersonDetails {
@@ -24,6 +25,7 @@ export interface Member extends PersonDetails {
 export interface Leader extends PersonDetails {
   id: string; // fold / login ID (FL-001)
   personId?: string; // permanent ID; kept when promoted or demoted
+  email?: string; // Google account that signs in as this leader
   name: string;
   addedAt?: string;
   members: Member[];
