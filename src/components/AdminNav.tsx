@@ -3,12 +3,12 @@
 import React, { useRef } from 'react';
 import {
   LayoutDashboard, Users, HelpCircle, Crown, Calendar, ClipboardList, UserCheck, FileText,
-  BarChart3, TrendingUp, Flame, Shuffle, Gift, Menu, X, LucideIcon,
+  BarChart3, TrendingUp, Flame, Shuffle, Gift, Trophy, Menu, X, LucideIcon,
 } from 'lucide-react';
 
 export type AdminTab =
   | 'overview' | 'members' | 'needsinfo' | 'executives' | 'events' | 'attendance' | 'memberAttendance'
-  | 'submissions' | 'performance' | 'analytics' | 'prayer' | 'random' | 'christmas';
+  | 'submissions' | 'performance' | 'analytics' | 'prayer' | 'awards' | 'random' | 'christmas';
 
 type Section = { id: AdminTab; label: string; about: string; icon: LucideIcon; superAdmin?: boolean };
 
@@ -43,8 +43,9 @@ const GROUPS: { title: string; sections: Section[] }[] = [
     ],
   },
   {
-    title: 'Activities',
+    title: 'Awards & activities',
     sections: [
+      { id: 'awards', label: 'Awards', about: 'Who leads the Zeo Award and the Enlarged Tents Award.', icon: Trophy },
       { id: 'random', label: 'Random picker', about: 'Pick a random person for a game or task.', icon: Shuffle },
       { id: 'christmas', label: 'Christmas gifts', about: 'Sign-ups and pairing for the gift exchange.', icon: Gift, superAdmin: true },
     ],

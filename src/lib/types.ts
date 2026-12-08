@@ -113,6 +113,8 @@ export interface AttendanceRecord {
   personId?: string;
   memberName: string;
   present: boolean;
+  // only when present; missing = arrival was not recorded
+  late?: boolean;
   // true when the row is the fold leader themself, not one of their members
   isLeader?: boolean;
 }

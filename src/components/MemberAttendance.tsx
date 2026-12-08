@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { Search, Download, X, UserCheck, TrendingUp, UserPlus, PhoneCall } from 'lucide-react';
 import { Leader, Member, EventItem, AttendanceRecord, Submission } from '@/lib/types';
+import { ARRIVAL_LABEL, arrivalOf, bestArrival } from '@/lib/arrival';
 import { personKey } from '@/lib/person';
 import { exportToCSV } from '@/lib/csv';
 
@@ -18,7 +19,7 @@ interface Props {
   foldOnly?: boolean;
 }
 
-type HistoryItem = { eventId: string; eventName: string; date: string; present: boolean; markedBy: string };
+type HistoryItem = { eventId: string; eventName: string; date: string; present: boolean; late?: boolean; markedBy: string };
 type Person = {
   key: string; // personKey
   personId: string;
@@ -83,6 +84,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
         eventName: ev?.name || a.eventName,
         date: ev?.date || a.markedAt,
         present: a.present,
+        late: a.late,
         markedBy: a.leaderId ? `${a.leaderName} (${a.leaderId})` : 'Unassigned list',
       });
     });
@@ -90,11 +92,11 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
     submissions.forEach(sub => map.get(personKey(sub))?.contacts.push(sub));
 
     map.forEach(p => {
-      // One entry per event (a person could be marked by two folds; any "present" wins).
+      // One entry per event (a person could be marked by two folds; the better mark wins).
       const byEvent = new Map<string, HistoryItem>();
       p.history.forEach(h => {
         const prev = byEvent.get(h.eventId);
-        if (!prev || (!prev.present && h.present)) byEvent.set(h.eventId, h);
+        if (!prev || bestArrival(arrivalOf(prev), arrivalOf(h)) !== arrivalOf(prev)) byEvent.set(h.eventId, h);
       });
       p.history = [...byEvent.values()].sort((a, b) => b.date.localeCompare(a.date));
       p.marked = p.history.length;
@@ -453,7 +455,7 @@ export function MemberAttendance({ leaders, unassigned, events, attendance, subm
                     />
                     {t.kind === 'event' ? (
                       <div className="flex items-center gap-2">
-                        <span className={`badge ${t.h.present ? 'badge-done' : 'badge-pending'} w-16 justify-center`}>{t.h.present ? 'Present' : 'Absent'}</span>
+                        <span className={`badge ${t.h.present ? 'badge-done' : 'badge-pending'} w-16 justify-center`}>{ARRIVAL_LABEL[arrivalOf(t.h)]}</span>
                         <span className="flex-1 min-w-0 truncate text-[var(--deep)]">{t.h.eventName}</span>
                         <span className="text-[var(--muted)] tnum whitespace-nowrap">{fmt(t.h.date)}</span>
                       </div>

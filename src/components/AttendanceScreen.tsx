@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Leader, Member, EventItem } from '@/lib/types';
+import { Arrival, arrivalOf, bestArrival, toRecord } from '@/lib/arrival';
 import {
   ArrowLeft,
   Check,
-  X,
+  Clock,
   Send,
   Search,
   ChevronDown,
@@ -36,7 +37,7 @@ interface AttendanceScreenProps {
     eventName: string;
     leaderId: string;
     leaderName: string;
-    attendance: { personId?: string; memberName: string; present: boolean; isLeader?: boolean }[];
+    attendance: { personId?: string; memberName: string; present: boolean; late?: boolean; isLeader?: boolean }[];
   }[]) => Promise<void>;
   fetchEventAttendance: (eventId: string, leaderId?: string) => Promise<any[]>;
 }
@@ -59,7 +60,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const [selectedEventId, setSelectedEventId] = useState<string>(
     events.length > 0 ? events[0].id : ''
   );
-  const [attendanceState, setAttendanceState] = useState<Record<string, boolean>>({});
+  const [attendanceState, setAttendanceState] = useState<Record<string, Arrival>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
@@ -110,23 +111,23 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     fetchEventAttendance(selectedEvent.id, mode === 'fold' ? currentLeader?.id : undefined)
       .then(records => {
         if (!isMounted) return;
-        const initial: Record<string, boolean> = {};
+        const initial: Record<string, Arrival> = {};
         members.forEach(m => {
-          initial[keyOf(m)] = false;
+          initial[keyOf(m)] = 'absent';
         });
         records.forEach((r: any) => {
           const name = r.memberName || r.membername;
           if (!name) return;
           const k = keyFor(r.personId, r.leaderId ?? '', name, r.isLeader === true);
-          initial[k] = initial[k] || r.present === true || r.present === 'true';
+          initial[k] = bestArrival(initial[k], arrivalOf({ present: r.present === true || r.present === 'true', late: r.late }));
         });
         setAttendanceState(initial);
       })
       .catch(() => {
         if (!isMounted) return;
-        const initial: Record<string, boolean> = {};
+        const initial: Record<string, Arrival> = {};
         members.forEach(m => {
-          initial[keyOf(m)] = false;
+          initial[keyOf(m)] = 'absent';
         });
         setAttendanceState(initial);
       })
@@ -140,20 +141,24 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEventId, mode, currentLeader?.id, members.length]);
 
-  const toggleMember = (m: AttendanceMember) => {
+  const stateOf = (m: AttendanceMember): Arrival => attendanceState[keyOf(m)] ?? 'absent';
+
+  // Tapping the mark someone already has clears it back to absent.
+  const mark = (m: AttendanceMember, to: Arrival) => {
     const k = keyOf(m);
-    setAttendanceState(prev => ({ ...prev, [k]: !prev[k] }));
+    setAttendanceState(prev => ({ ...prev, [k]: prev[k] === to ? 'absent' : to }));
   };
 
-  const toggleAll = (state: boolean) => {
-    const next: Record<string, boolean> = {};
+  const toggleAll = (state: Arrival) => {
+    const next: Record<string, Arrival> = {};
     members.forEach(m => {
       next[keyOf(m)] = state;
     });
     setAttendanceState(next);
   };
 
-  const presentCount = members.filter(m => attendanceState[keyOf(m)]).length;
+  const presentCount = members.filter(m => stateOf(m) !== 'absent').length;
+  const lateCount = members.filter(m => stateOf(m) === 'late').length;
   const absentCount = members.length - presentCount;
 
   const filteredMembers = search.trim()
@@ -193,13 +198,13 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     setSaving(true);
     try {
       // The API/db scope clearing+inserts by {eventId, leaderId}, so send one payload per fold.
-      const byLeader = new Map<string, { leaderName: string; records: { personId?: string; memberName: string; present: boolean; isLeader?: boolean }[] }>();
+      const byLeader = new Map<string, { leaderName: string; records: { personId?: string; memberName: string; present: boolean; late?: boolean; isLeader?: boolean }[] }>();
       members.forEach(m => {
         if (!byLeader.has(m.leaderId)) byLeader.set(m.leaderId, { leaderName: m.leaderName, records: [] });
         byLeader.get(m.leaderId)!.records.push({
           personId: m.personId,
           memberName: m.name,
-          present: !!attendanceState[keyOf(m)],
+          ...toRecord(stateOf(m)),
           isLeader: m.isLeader,
         });
       });
@@ -219,17 +224,19 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   };
 
   const renderRow = (member: AttendanceMember) => {
-    const isPresent = !!attendanceState[keyOf(member)];
+    const state = stateOf(member);
+    // Older marks have no arrival time: keep them as plain "Present" unless someone clears it.
+    const options: { to: Arrival; label: string; Icon: typeof Check; on: string }[] =
+      state === 'present'
+        ? [{ to: 'present', label: 'Present', Icon: Check, on: 'bg-[var(--success)] text-white' }]
+        : [
+            { to: 'ontime', label: 'On time', Icon: Check, on: 'bg-[var(--success)] text-white' },
+            { to: 'late', label: 'Late', Icon: Clock, on: 'bg-[#8F5C00] text-white' },
+          ];
     return (
-      <button
-        type="button"
-        key={`${keyOf(member)}#${member.idx}`}
-        onClick={() => toggleMember(member)}
-        aria-pressed={isPresent}
-        className="row-link w-full text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3"
-      >
+      <div key={`${keyOf(member)}#${member.idx}`} className="px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-semibold text-[15px] text-[var(--deep)] truncate">
+          <div className="font-semibold text-[15px] text-[var(--deep)] break-words">
             {member.name}
             {member.isLeader && <span className="badge badge-gold text-[11px] ml-2 align-middle">Fold Leader</span>}
           </div>
@@ -240,17 +247,23 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           )}
         </div>
 
-        <span
-          className={`px-3.5 min-h-9 rounded-full text-sm font-semibold inline-flex items-center gap-1.5 flex-shrink-0 transition-colors ${
-            isPresent
-              ? 'bg-[var(--success)] text-white'
-              : 'bg-[var(--bg)] text-[var(--muted)] ring-1 ring-inset ring-[var(--border)]'
-          }`}
-        >
-          {isPresent ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
-          {isPresent ? 'Present' : 'Absent'}
-        </span>
-      </button>
+        <div className="flex gap-1.5 flex-shrink-0" role="group" aria-label={member.name}>
+          {options.map(({ to, label, Icon, on }) => (
+            <button
+              type="button"
+              key={to}
+              onClick={() => mark(member, to)}
+              aria-pressed={state === to}
+              className={`px-3 min-h-11 rounded-full text-sm font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                state === to ? on : 'bg-[var(--bg)] text-[var(--muted)] ring-1 ring-inset ring-[var(--border)]'
+              }`}
+            >
+              <Icon className="w-4 h-4" aria-hidden />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
     );
   };
 
@@ -309,25 +322,26 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         <div className="mt-6 pt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-white tnum" aria-live="polite">
             <span className="font-semibold">{presentCount}</span> present
-            <span className="text-[#D9CDB2]"> · {absentCount} absent · {members.length} total</span>
+            <span className="text-[#D9CDB2]">{lateCount > 0 && ` (${lateCount} late)`} · {absentCount} absent · {members.length} total</span>
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => toggleAll(true)}
+              onClick={() => toggleAll('ontime')}
               className="text-sm font-medium px-3.5 min-h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
             >
-              All present
+              All on time
             </button>
             <button
               type="button"
-              onClick={() => toggleAll(false)}
+              onClick={() => toggleAll('absent')}
               className="text-sm font-medium px-3.5 min-h-10 rounded-xl text-[#D9CDB2] hover:text-white transition-colors"
             >
               Reset
             </button>
           </div>
         </div>
+        <p className="mt-3 text-xs text-[#D9CDB2]">Tap On time or Late for everyone who came. Leave the rest blank to mark them absent.</p>
       </section>
 
       {mode === 'all' && (
@@ -356,7 +370,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         <div className="space-y-3">
           {groups.map(group => {
             const isOpen = !collapsedFolds.has(group.leaderId);
-            const groupPresent = group.members.filter(m => attendanceState[keyOf(m)]).length;
+            const groupPresent = group.members.filter(m => stateOf(m) !== 'absent').length;
             return (
               <div key={group.leaderId || 'unassigned'} className="rounded-xl border border-[var(--border-light)] overflow-hidden">
                 <button

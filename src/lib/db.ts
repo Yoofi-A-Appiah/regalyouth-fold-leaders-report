@@ -835,6 +835,7 @@ export async function getAttendance(eventId?: string, leaderId?: string): Promis
     personId: d.personId || '',
     memberName: d.memberName,
     present: d.present,
+    late: typeof d.late === 'boolean' ? d.late : undefined,
     isLeader: !!d.isLeader,
   }));
   return { attendance };
@@ -845,7 +846,7 @@ export async function markAttendance(data: {
   eventName: string;
   leaderId: string;
   leaderName: string;
-  attendance: { personId?: string; memberName: string; present: boolean; isLeader?: boolean }[];
+  attendance: { personId?: string; memberName: string; present: boolean; late?: boolean; isLeader?: boolean }[];
   markedAt?: string;
 }): Promise<{ ok: boolean }> {
   const db = await getDb();
@@ -866,6 +867,7 @@ export async function markAttendance(data: {
         personId: item.personId || '',
         memberName: item.memberName,
         present: item.present,
+        ...(item.present && typeof item.late === 'boolean' ? { late: item.late } : {}),
         isLeader: !!item.isLeader,
       });
     });
@@ -890,6 +892,7 @@ export async function markAttendance(data: {
         personId: item.personId || '',
         memberName: item.memberName,
         present: item.present,
+        ...(item.present && typeof item.late === 'boolean' ? { late: item.late } : {}),
         isLeader: !!item.isLeader,
       }))
     );

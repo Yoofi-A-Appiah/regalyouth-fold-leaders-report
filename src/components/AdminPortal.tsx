@@ -47,8 +47,10 @@ import {
   Pencil,
 } from 'lucide-react';
 import { AdminNav, AdminTab, adminSection } from './AdminNav';
+import { Awards } from './Awards';
 import { ChristmasAdmin } from './ChristmasAdmin';
 import { EditPersonDialog, EditTarget } from './EditPersonDialog';
+import { ARRIVAL_LABEL, arrivalOf } from '@/lib/arrival';
 import { MemberAttendance } from './MemberAttendance';
 import { personKey } from '@/lib/person';
 import { exportToCSV } from '@/lib/csv';
@@ -560,6 +562,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           .map(f => ({ ...f, recs: recs.filter(a => a.leaderId === f.id) }))
           .filter(f => f.recs.length > 0);
         const presentTotal = recs.filter(a => a.present).length;
+        const lateTotal = recs.filter(a => a.late).length;
         const handleAttendanceExport = () => {
           const rows = recs.map(a => ({
             'Event Name': a.eventName,
@@ -569,6 +572,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             'Member Name': a.memberName,
             'Role': a.isLeader ? 'Fold Leader' : 'Youth Member',
             'Status': a.present ? 'Present' : 'Absent',
+            'Arrival': a.late === undefined ? '' : ARRIVAL_LABEL[arrivalOf(a)],
             'Marked At': a.markedAt ? new Date(a.markedAt).toLocaleString('en-GB') : '',
           }));
           exportToCSV(rows, `attendance-${ev?.name?.replace(/\s+/g, '-') ?? 'event'}-${ev?.date?.slice(0, 10) ?? ''}.csv`);
@@ -579,7 +583,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div>
                 <h3 className="font-serif text-base font-bold text-[var(--deep)]">Event Attendance</h3>
                 <p className="text-xs text-[var(--muted)] mt-1 tnum">
-                  {recs.length === 0 ? 'No attendance marked for this event yet.' : `${presentTotal} present · ${recs.length - presentTotal} absent · ${recs.length} marked`}
+                  {recs.length === 0 ? 'No attendance marked for this event yet.' : `${presentTotal} present${lateTotal ? ` (${lateTotal} late)` : ''} · ${recs.length - presentTotal} absent · ${recs.length} marked`}
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
@@ -669,8 +673,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           {a.memberName}
                           {a.isLeader && <span className="badge badge-gold text-[11px] ml-2">Fold Leader</span>}
                         </span>
-                        <span className={`text-xs font-semibold ${a.present ? 'text-[var(--success)]' : 'text-[var(--muted)]'}`}>
-                          {a.present ? 'Present' : 'Absent'}
+                        <span className={`text-xs font-semibold ${a.late ? 'text-[#8F5C00]' : a.present ? 'text-[var(--success)]' : 'text-[var(--muted)]'}`}>
+                          {ARRIVAL_LABEL[arrivalOf(a)]}
                         </span>
                       </div>
                     ))}
@@ -1188,6 +1192,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
         );
       })()}
+
+      {activeTab === 'awards' && <Awards leaders={leaders} unassigned={unassigned} events={events} attendance={attendance} />}
 
       {activeTab === 'memberAttendance' && (
         <MemberAttendance
